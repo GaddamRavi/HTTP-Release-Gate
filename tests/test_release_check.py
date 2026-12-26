@@ -27,9 +27,15 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/redirect":
             code = 302
         elif self.path == "/exact":
-            body = (b'{"products":' + b' ' * (65536 - 13) + b'}')
-        elif self.path == "/too-big":
-            body = (b'{"products":' + b' ' * (65536 - 12) + b'}')
+            # JSON object containing products key, serialized body exactly 65536 bytes
+            padding_len = 65536 - len('{"products":""}')
+            body = json.dumps({"products": "a" * padding_len}).encode("ascii")
+            assert len(body) == 65536
+        elif self.path == "/big":
+            padding_len = 65537 - len('{"products":""}')
+            body = json.dumps({"products": "a" * padding_len}).encode("ascii")
+            assert len(body) == 65537
+        self.send_response(code)
         if code == 302:
             self.send_header("Location", "/products")
         self.send_header("Content-Length", str(len(body)))
@@ -43,8 +49,6 @@ class Handler(BaseHTTPRequestHandler):
 def invoke(port, *args):
     return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1].joinpath("release_check.py")),
                            "--port", str(port), *args], capture_output=True, text=True, timeout=10)
-
-
 class Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,9 +88,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(probe(self.port, "/error", "products"), "missing_key")
 
     def test_size_limit(self):
-        self.assertEqual(len(b'{"products":' + b' ' * (65536 - 13) + b'}'), 65536)
         self.assertEqual(probe(self.port, "/exact", "products"), "ok")
-        self.assertEqual(probe(self.port, "/too-big", "products"), "body_too_large")
+        self.assertEqual(probe(self.port, "/big", "products"), "body_too_large")
 
     def test_redirect(self):
         self.assertEqual(probe(self.port, "/redirect"), "http_302")

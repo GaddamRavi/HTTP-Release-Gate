@@ -8,8 +8,6 @@ import threading
 import unittest
 
 from release_check import check, probe
-
-
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.count += 1
@@ -27,12 +25,12 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/redirect":
             code = 302
         elif self.path == "/limit":
-            # Exactly 65,536 bytes when serialized as JSON
-            # {"products": ["..."]}
-            padding_len = 65536 - len('{"products":[""]}'.encode('utf-8'))
+            base_json = '{"products":[""]}'
+            padding_len = 65536 - len(base_json.encode('utf-8'))
             body = json.dumps({"products": ["a" * padding_len]}).encode('utf-8')
         elif self.path == "/big":
-            padding_len = 65537 - len('{"products":[""]}'.encode('utf-8'))
+            base_json = '{"products":[""]}'
+            padding_len = 65537 - len(base_json.encode('utf-8'))
             body = json.dumps({"products": ["a" * padding_len]}).encode('utf-8')
         self.send_response(code)
         if code == 302:
@@ -87,19 +85,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(probe(self.port, "/error", "products"), "missing_key")
 
     def test_size_limit(self):
-        # Verify probe accepts a valid JSON response with products at exactly 65,536 bytes
-        limit_body = Handler.__dict__.get('do_GET') # helper context check or direct query
-        # Let's inspect via probe
-        # First, check exact byte length of /limit endpoint is 65,536
         import urllib.request
-        req_url = f"http://127.0.0.1:{self.port}/limit"
-        req = urllib.request.urlopen(req_url)
-        limit_bytes = req.read()
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/limit") as resp:
+            limit_bytes = resp.read()
         self.assertEqual(len(limit_bytes), 65536)
 
-        big_url = f"http://127.0.0.1:{self.port}/big"
-        big_req = urllib.request.urlopen(big_url)
-        big_bytes = big_req.read()
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/big") as resp:
+            big_bytes = resp.read()
         self.assertEqual(len(big_bytes), 65537)
 
         self.assertEqual(probe(self.port, "/limit", "products"), "ok")

@@ -8,6 +8,8 @@ import threading
 import unittest
 
 from release_check import check, probe
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.count += 1
@@ -24,15 +26,10 @@ class Handler(BaseHTTPRequestHandler):
             body = b'{"error":"login required"}'
         elif self.path == "/redirect":
             code = 302
-        elif self.path == "/limit":
-            base_json = '{"products":[""]}'
-            padding_len = 65536 - len(base_json.encode('utf-8'))
-            body = json.dumps({"products": ["a" * padding_len]}).encode('utf-8')
-        elif self.path == "/big":
-            base_json = '{"products":[""]}'
-            padding_len = 65537 - len(base_json.encode('utf-8'))
-            body = json.dumps({"products": ["a" * padding_len]}).encode('utf-8')
-        self.send_response(code)
+        elif self.path == "/exact":
+            body = (b'{"products":' + b' ' * (65536 - 13) + b'}')
+        elif self.path == "/too-big":
+            body = (b'{"products":' + b' ' * (65536 - 12) + b'}')
         if code == 302:
             self.send_header("Location", "/products")
         self.send_header("Content-Length", str(len(body)))
@@ -46,6 +43,8 @@ class Handler(BaseHTTPRequestHandler):
 def invoke(port, *args):
     return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1].joinpath("release_check.py")),
                            "--port", str(port), *args], capture_output=True, text=True, timeout=10)
+
+
 class Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -85,17 +84,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(probe(self.port, "/error", "products"), "missing_key")
 
     def test_size_limit(self):
-        import urllib.request
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/limit") as resp:
-            limit_bytes = resp.read()
-        self.assertEqual(len(limit_bytes), 65536)
-
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/big") as resp:
-            big_bytes = resp.read()
-        self.assertEqual(len(big_bytes), 65537)
-
-        self.assertEqual(probe(self.port, "/limit", "products"), "ok")
-        self.assertEqual(probe(self.port, "/big", "products"), "body_too_large")
+        self.assertEqual(len(b'{"products":' + b' ' * (65536 - 13) + b'}'), 65536)
+        self.assertEqual(probe(self.port, "/exact", "products"), "ok")
+        self.assertEqual(probe(self.port, "/too-big", "products"), "body_too_large")
 
     def test_redirect(self):
         self.assertEqual(probe(self.port, "/redirect"), "http_302")

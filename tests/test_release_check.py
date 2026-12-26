@@ -26,8 +26,14 @@ class Handler(BaseHTTPRequestHandler):
             body = b'{"error":"login required"}'
         elif self.path == "/redirect":
             code = 302
+        elif self.path == "/limit":
+            # Exactly 65,536 bytes when serialized as JSON
+            # {"products": ["..."]}
+            padding_len = 65536 - len('{"products":[""]}'.encode('utf-8'))
+            body = json.dumps({"products": ["a" * padding_len]}).encode('utf-8')
         elif self.path == "/big":
-            body = b" " * 65537
+            padding_len = 65537 - len('{"products":[""]}'.encode('utf-8'))
+            body = json.dumps({"products": ["a" * padding_len]}).encode('utf-8')
         self.send_response(code)
         if code == 302:
             self.send_header("Location", "/products")
@@ -42,8 +48,6 @@ class Handler(BaseHTTPRequestHandler):
 def invoke(port, *args):
     return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1].joinpath("release_check.py")),
                            "--port", str(port), *args], capture_output=True, text=True, timeout=10)
-
-
 class Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -83,6 +87,22 @@ class Tests(unittest.TestCase):
         self.assertEqual(probe(self.port, "/error", "products"), "missing_key")
 
     def test_size_limit(self):
+        # Verify probe accepts a valid JSON response with products at exactly 65,536 bytes
+        limit_body = Handler.__dict__.get('do_GET') # helper context check or direct query
+        # Let's inspect via probe
+        # First, check exact byte length of /limit endpoint is 65,536
+        import urllib.request
+        req_url = f"http://127.0.0.1:{self.port}/limit"
+        req = urllib.request.urlopen(req_url)
+        limit_bytes = req.read()
+        self.assertEqual(len(limit_bytes), 65536)
+
+        big_url = f"http://127.0.0.1:{self.port}/big"
+        big_req = urllib.request.urlopen(big_url)
+        big_bytes = big_req.read()
+        self.assertEqual(len(big_bytes), 65537)
+
+        self.assertEqual(probe(self.port, "/limit", "products"), "ok")
         self.assertEqual(probe(self.port, "/big", "products"), "body_too_large")
 
     def test_redirect(self):

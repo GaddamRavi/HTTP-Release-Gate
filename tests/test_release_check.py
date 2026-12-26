@@ -8,8 +8,6 @@ import threading
 import unittest
 
 from release_check import check, probe
-
-
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.count += 1
@@ -27,13 +25,12 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/redirect":
             code = 302
         elif self.path == "/exact":
-            # JSON object containing products key, serialized body exactly 65536 bytes
-            padding_len = 65536 - len('{"products":""}')
-            body = json.dumps({"products": "a" * padding_len}).encode("ascii")
+            base_json = '{"products":[]}'
+            body = (base_json + " " * (65536 - len(base_json))).encode("ascii")
             assert len(body) == 65536
         elif self.path == "/big":
-            padding_len = 65537 - len('{"products":""}')
-            body = json.dumps({"products": "a" * padding_len}).encode("ascii")
+            base_json = '{"products":[]}'
+            body = (base_json + " " * (65537 - len(base_json))).encode("ascii")
             assert len(body) == 65537
         self.send_response(code)
         if code == 302:
@@ -41,9 +38,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass
 
 
 def invoke(port, *args):

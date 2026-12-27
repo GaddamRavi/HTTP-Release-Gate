@@ -13,6 +13,18 @@ from release_check import check, probe
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.count += 1
+        if self.path in ("/chunked", "/incomplete_chunked"):
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for chunk in (b'{"prod', b'ucts":[]}'):
+                self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii"))
+                self.wfile.write(chunk + b"\r\n")
+            if self.path == "/chunked":
+                self.wfile.write(b"0\r\n\r\n")
+            else:
+                self.close_connection = True
+            return
         code, body = 200, b'{"products":[]}'
         if self.path == "/broken" and self.server.count in (5, 10, 15):
             code = 503
@@ -99,6 +111,16 @@ class Tests(unittest.TestCase):
             report = check(self.port, "/ready", route, 1, 100, None)
             self.assertEqual(report["decision"], "block")
             self.assertEqual(report["outcomes"], {outcome: 1})
+
+    def test_chunked_json(self):
+        report = check(self.port, "/ready", "/chunked", 2, 100, "products")
+        self.assertEqual(report["decision"], "pass")
+        self.assertEqual(report["outcomes"], {"ok": 2})
+
+    def test_incomplete_chunked_json(self):
+        report = check(self.port, "/ready", "/incomplete_chunked", 2, 100, "products")
+        self.assertEqual(report["decision"], "block")
+        self.assertEqual(report["outcomes"], {"transport_error": 2})
 
     def test_redirect(self):
         self.assertEqual(probe(self.port, "/redirect"), "http_302")

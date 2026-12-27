@@ -28,7 +28,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
             return
         code, body = 200, b'{"products":[]}'
-        if self.path == "/broken" and self.server.count in (5, 10, 15):
+        if self.path == "/nested":
+            body = b'{"data":{"products":[]}}'
+        elif self.path == "/array":
+            body = b'[{"products":[]}]'
+        elif self.path == "/broken" and self.server.count in (5, 10, 15):
             code = 503
         elif self.path == "/once" and self.server.count == 2:
             code = 503
@@ -103,6 +107,16 @@ class Tests(unittest.TestCase):
 
     def test_wrong_json(self):
         self.assertEqual(probe(self.port, "/error", "products"), "missing_key")
+
+    def test_response_key_shapes(self):
+        # The required key at the top level should pass.
+        self.assertEqual(probe(self.port, "/products", "products"), "ok")
+
+        # A nested key should not count as a top-level key.
+        self.assertEqual(probe(self.port, "/nested", "products"), "missing_key")
+
+        # An array containing an object should not count as a top-level object.
+        self.assertEqual(probe(self.port, "/array", "products"), "missing_key")
 
     def test_size_limit(self):
         self.assertEqual(probe(self.port, "/exact", "products"), "ok")

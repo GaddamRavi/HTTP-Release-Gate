@@ -25,6 +25,9 @@ def explain(report):
     if baseline and baseline["decision"] != "pass":
         return "Baseline failed its own check. " + explain(baseline)
     if report["ready"] not in ("ok", "skipped"):
+        if report["ready"] == "transport_error":
+            target = f"port {report['port']}" if report.get("port") else "the service"
+            return f"Could not connect to {target}. Is your app running? Readiness failed (transport_error)."
         return f"Readiness failed ({report['ready']}). Work requests were skipped for this build."
     if report["decision"] == "pass":
         return "The candidate met all configured limits."
@@ -32,8 +35,13 @@ def explain(report):
         return (f"Success fell by {report['drop_pp']:g} percentage points. "
                 f"The allowed drop is {report['max_drop_pp']} points.")
     reasons = []
+    if report["samples"] > 0 and report["outcomes"].get("transport_error") == report["samples"]:
+        target = f"port {report['port']}" if report.get("port") else "the service"
+        reasons.append(f"Could not connect to {target}. Is your app running?")
     if report["outcomes"].get("ok", 0) * 100 < report["minimum_pct"] * report["samples"]:
         reasons.append(f"Success was {percent(report)}, below the required {report['minimum_pct']}%.")
+    if report.get("drift"):
+        reasons.append("Response shape drift: " + "; ".join(report["drift"][:5]) + ".")
     if report["latency_exceeded"]:
         reasons.append(f"Work requests exceeded the p95 budget at {latency(report)}.")
     return " ".join(reasons)

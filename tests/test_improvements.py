@@ -168,3 +168,14 @@ endpoints:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("decision=pass", outputs.read_text(encoding="utf-8"))
             self.assertIn("created-check", summary.read_text(encoding="utf-8"))
+
+    def test_friendly_connection_error_message(self):
+        import socket
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            unused_port = sock.getsockname()[1]
+        code, out = self.invoke("--port", str(unused_port), "--samples", "1")
+        self.assertEqual(code, 1, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["ready"], "transport_error")
+        self.assertIn(f"Could not connect to port {unused_port}. Is your app running?", payload["explanation"])

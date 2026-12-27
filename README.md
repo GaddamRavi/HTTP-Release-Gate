@@ -39,11 +39,20 @@ To check your own service on 127.0.0.1, change the port, route and expected JSON
 http-release-gate --port 8001 --route '/products?limit=5' --require-key products
 ```
 
+For nested JSON payloads or services that take a moment to boot:
+
+```sh
+http-release-gate --port 8001 --require-key data.products --ready-retries 3
+```
+
+See the [full CLI & YAML reference](docs/usage.md) for `--expect-status`, `--keep-alive`, YAML suites, and HTML/JUnit reports.
+
 For a standalone download, get [release-check.pyz](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v0.6.0/release-check.pyz) and run `python3 release-check.pyz --demo healthy`. The [GitHub release](https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v0.6.0) includes the wheel and checksums.
 
 ## Choose your next check
 
-- [Check multiple endpoints with YAML, assert JSON values and export JUnit](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#check-multiple-endpoints)
+- [Check multiple endpoints with YAML, assert JSON values and export JUnit](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#check-multiple-endpoints) · [Starter config](examples/starter-gate.yml)
+- [Troubleshooting (PATH, pipx, connection errors, protected `/ready`)](docs/troubleshooting.md)
 - [Check a Laravel API](https://github.com/ppsudipta/HTTP-Release-Gate/tree/main/examples/laravel)
 
 - [Use a private API, verified HTTPS or a JSON POST](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#requests)

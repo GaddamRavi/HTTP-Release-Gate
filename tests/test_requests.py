@@ -30,6 +30,7 @@ class Capture(BaseHTTPRequestHandler):
         self.wfile.write(b'{"products":[]}')
 
     do_POST = do_GET
+    do_HEAD = do_GET
 
     def log_message(self, *args):
         pass
@@ -92,6 +93,12 @@ class Requests(unittest.TestCase):
             self.assertEqual(server.sent, [("GET", "/ready", None, None, b""),
                                            ("POST", ROUTE, TOKEN, "application/json", BODY.encode())])
 
+    def test_head_checks_status_without_a_body(self):
+        with fixture() as server:
+            result = self.invoke(server, "--route", ROUTE, "--method", "HEAD", "--samples", "1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(server.sent, [("HEAD", ROUTE, None, None, b"")])
+
     def test_invalid_inputs_send_nothing(self):
         with fixture() as server:
             for route in ["//host", "http://remote/", "/#frag", "/a b", "/x?x=1\r\nX:1",
@@ -102,6 +109,8 @@ class Requests(unittest.TestCase):
                          ("--method", "POST"), ("--json-env", "DATA"), ("--ca-file", "unused"),
                          ("--auth-env", "TEST_AUTH", "--baseline-port", "1"),
                          ("--method", "POST", "--json-env", "DATA", "--baseline-port", "1"),
+                         ("--method", "HEAD", "--json-env", "DATA"),
+                         ("--method", "HEAD", "--require-key", "products"),
                          ("--auth-env", TOKEN), ("--https", "--ca-file", "/no-such-bundle.pem")]:
                 with self.subTest(options=opts):
                     result = self.invoke(server, *opts, DATA=BODY, TEST_AUTH=TOKEN)
@@ -135,6 +144,17 @@ class Requests(unittest.TestCase):
             self.assertIn("decision=pass", output.read_text())
             self.assertIn("skipped", summary.read_text(encoding="utf8"))
             self.assert_private(result.stdout + result.stderr + output.read_text() + summary.read_text(encoding="utf8"))
+
+    def test_action_head_method(self):
+        with fixture() as server, tempfile.TemporaryDirectory() as tmp:
+            output, summary = Path(tmp) / "outputs", Path(tmp) / "summary"
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("CHECK_", "HTTP_RELEASE_GATE_"))}
+            env.update(CHECK_ROUTE=ROUTE, CHECK_PORT=str(server.server_port), CHECK_METHOD="HEAD",
+                       CHECK_SAMPLES="1", GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary))
+            result = subprocess.run([sys.executable, str(ROOT / "tools/action_gate.py")], env=env,
+                                    capture_output=True, text=True, cwd=tmp, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(server.sent, [("HEAD", ROUTE, None, None, b"")])
 
     @unittest.skipUnless(shutil.which("openssl"), "needs openssl to generate an ephemeral certificate")
     def test_https_requires_trust_and_correct_identity(self):

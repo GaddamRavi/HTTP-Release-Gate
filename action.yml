@@ -48,13 +48,13 @@ inputs:
     description: Require HTTP_RELEASE_GATE_AUTHORIZATION in the step environment
     default: 'false'
   method:
-    description: GET or POST. POST requires HTTP_RELEASE_GATE_JSON in the step environment.
+    description: GET or HEAD, or POST with HTTP_RELEASE_GATE_JSON in the step environment.
     default: GET
   require-key:
     description: Optional top-level JSON key
     default: ''
   samples:
-    description: Number of requests from 1 to 100, defaults to 20 for GET and 1 for POST
+    description: Number of requests from 1 to 100, defaults to 20 for GET or HEAD and 1 for POST
     default: ''
   min-pct:
     description: Minimum percentage of successful requests (default 95)

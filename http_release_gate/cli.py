@@ -51,9 +51,8 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
     headers = {"Connection": "keep-alive" if request.keep_alive and not owns_connection else "close"}
     if request.authorization is not None:
         headers["Authorization"] = request.authorization
-    method = "GET"
+    method = request.method
     if request.body is not None:
-        method = "POST"
         headers["Content-Type"] = "application/json"
     try:
         connection.request(method, endpoint, body=request.body, headers=headers)
@@ -279,9 +278,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--https", action="store_true", help="verify HTTPS on 127.0.0.1")
     parser.add_argument("--ca-file", help="CA bundle for HTTPS, in PEM format")
     parser.add_argument("--auth-env", metavar="NAME", help="environment variable holding the Authorization header")
-    parser.add_argument("--method", choices=["GET", "POST"], default="GET")
+    parser.add_argument("--method", choices=["GET", "HEAD", "POST"], default="GET")
     parser.add_argument("--json-env", metavar="NAME", help="environment variable holding a repeatable JSON POST body")
-    parser.add_argument("--samples", type=int, help="1 to 100 requests (default 20 GET or 1 POST)")
+    parser.add_argument("--samples", type=int, help="1 to 100 requests (default 20 GET/HEAD or 1 POST)")
     parser.add_argument("--min-pct", type=int)
     parser.add_argument("--max-p95-ms", type=int, help="block if p95 work duration exceeds this many milliseconds")
     parser.add_argument("--require-key", help="require a top-level or dot-path JSON key on work responses")

@@ -66,7 +66,7 @@ At least 49 of 50 requests must succeed and the 48th fastest request must comple
 3. Compare the exact success count against the configured minimum. Equality passes.
 4. Measure every work attempt from connection setup through completion, including failures. For HTTP 200 this includes reading the body and any JSON validation. Other responses stop at the headers. Exclude readiness. Sort durations and take rank `ceil(0.95 × count)`. Below 20 samples this is the maximum. Compare before rounding. Equality passes.
 
-The default timeout is two seconds per blocking socket operation. Set a separate total job deadline. A small sequential sample can catch a regression but cannot establish long-term availability.
+The default timeout is two seconds per blocking socket operation. Set a separate total job deadline. A small sequential sample can catch a regression but cannot establish long-term availability. See the [worked latency budget guide](latency-budget.md) for the effect of sample size and the limit boundary.
 
 ## Exit codes and reports
 

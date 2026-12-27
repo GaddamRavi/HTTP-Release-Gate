@@ -12,6 +12,7 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For Action inp
 | `route` | Off | Sample just this path. The report shows readiness as skipped. |
 | `ready`, `work` | `/ready`, `/work` | Without `route`, check readiness once before sampling a different path. |
 | `require-key` | Off | Require this top-level or dot-separated nested key in a JSON object. |
+| `min-items`, `max-items` | Off | Require the `require-key` JSON array to have at least / at most N items (whole numbers, 0 or more). |
 | `expect-status` | `200` | Comma-separated expected HTTP status codes (100–599). |
 | `ready-retries` | `0` | Retry failed readiness probes up to N times (`ready-retry-delay-ms` default `250`). |
 | `keep-alive` | Off | Reuse one TCP/TLS connection across sequential work samples. |
@@ -145,6 +146,15 @@ http-release-gate --port 18887 --route /version --require-key version \
 ```
 
 Use a JSON scalar after `--expect-json`. The value and type must match. A missing key returns `missing_key`, and a different value returns `value_mismatch`. In YAML put the JSON literal inside a string, such as `'true'`, `'null'`, `'2'` or `'"ready"'`. Use only non-sensitive test assertions. A bare NaN or infinity in a checked JSON response is invalid.
+
+To catch a list that suddenly comes back empty (or far too large), add `--min-items` and/or `--max-items` with `--require-key` pointing at the array:
+
+```sh
+http-release-gate --port 8001 --route /api/products --require-key products \
+  --min-items 1 --max-items 100
+```
+
+Both bounds are optional and inclusive, and must be whole numbers of 0 or more. In a YAML policy use the `min-items` and `max-items` keys on an endpoint with `require-key`. An array outside the bounds fails with `items_out_of_range`; a value that is not an array fails with `not_an_array`. Neither outcome logs the response body.
 
 ### Response shape drift
 

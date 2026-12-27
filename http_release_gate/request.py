@@ -12,6 +12,8 @@ class Request:
     timeout_ms: int = 2000
     expected: tuple = ()
     expected_statuses: tuple[int, ...] = (200,)
+    min_items: int | None = None
+    max_items: int | None = None
     keep_alive: bool = False
     shape: dict | None = field(default=None, repr=False)
     ignore_fields: tuple[str, ...] = ()
@@ -48,6 +50,13 @@ def env_value(name):
     value = os.environ.get(name)
     if not value or not value.strip():
         raise ValueError("required environment variable is missing or empty")
+    return value
+
+
+def item_bound(value, field):
+    """Validate a --min-items / --max-items bound: a whole number >= 0."""
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{field} must be a whole number of 0 or more")
     return value
 
 

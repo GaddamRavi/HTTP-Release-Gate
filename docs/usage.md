@@ -146,6 +146,17 @@ http-release-gate --port 18887 --route /version --require-key version \
 
 Use a JSON scalar after `--expect-json`. The value and type must match. A missing key returns `missing_key`, and a different value returns `value_mismatch`. In YAML put the JSON literal inside a string, such as `'true'`, `'null'`, `'2'` or `'"ready"'`. Use only non-sensitive test assertions. A bare NaN or infinity in a checked JSON response is invalid.
 
+### Response shape drift
+
+Record the JSON field names and types (never response values) from a known-good build, then block a candidate if a field is removed or changes type. New fields are allowed.
+
+```sh
+http-release-gate --port 8001 --route /api/products --samples 1 --save-shape shape.json
+http-release-gate --port 8001 --route /api/products --check-shape shape.json --ignore-field items[].debug_note
+```
+
+Review `shape.json` before committing it, because field names themselves (such as dynamic IDs used as object keys) can be sensitive.
+
 The socket timeout is 1–60000 milliseconds per blocking operation, including readiness, with a default of 2000. A timeout counts as a transport error. Set a separate CI job deadline. JUnit writes one test case per check and refuses to overwrite a file. Archive the XML even on failure.
 
 ### GitHub Actions with YAML

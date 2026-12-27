@@ -40,6 +40,8 @@ def explain(report):
         reasons.append(f"Could not connect to {target}. Is your app running?")
     if report["outcomes"].get("ok", 0) * 100 < report["minimum_pct"] * report["samples"]:
         reasons.append(f"Success was {percent(report)}, below the required {report['minimum_pct']}%.")
+    if report.get("drift"):
+        reasons.append("Response shape drift: " + "; ".join(report["drift"][:5]) + ".")
     if report["latency_exceeded"]:
         reasons.append(f"Work requests exceeded the p95 budget at {latency(report)}.")
     return " ".join(reasons)

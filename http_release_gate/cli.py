@@ -11,6 +11,7 @@ import time
 from .report import explain, html_report, html_suite_report, latency, percent
 from .lab import LabService, serve
 from .request import Request, parse_status_codes, path, reject_constant, request_options
+from .shape import diff_shapes, extract_shape, load_shape, save_shape
 
 MAX_BODY = 65536
 MAX_WORK_BODY = 1024 * 1024
@@ -44,7 +45,9 @@ def _make_connection(port: int, request: Request) -> HTTPConnection:
 
 def probe(port: int, endpoint: str, required_key: str | None = None, *,
           read_body: bool = False, request: Request = Request(),
-          connection: HTTPConnection | None = None) -> str:
+          connection: HTTPConnection | None = None,
+          captured_shape: list[dict] | None = None,
+          drift_out: list[str] | None = None) -> str:
     owns_connection = connection is None
     if connection is None:
         connection = _make_connection(port, request)
@@ -55,6 +58,7 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
     if request.body is not None:
         method = "POST"
         headers["Content-Type"] = "application/json"
+    needs_json = required_key is not None or request.shape is not None or request.capture_shape
     try:
         connection.request(method, endpoint, body=request.body, headers=headers)
         response = connection.getresponse()
@@ -62,8 +66,8 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
             if not owns_connection:
                 response.read(MAX_BODY)
             return f"http_{response.status}"
-        if required_key is not None or read_body:
-            limit = MAX_BODY if required_key is not None else MAX_WORK_BODY
+        if needs_json or read_body:
+            limit = MAX_BODY if needs_json else MAX_WORK_BODY
             body = response.read(limit + 1)
             if len(body) > limit:
                 return "body_too_large"
@@ -71,18 +75,29 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
                 return "truncated_body"
         elif not owns_connection:
             response.read(MAX_BODY)
-        if required_key is not None:
+        if needs_json:
             try:
                 data = json.loads(body, parse_constant=reject_constant)
             except (ValueError, RecursionError):
                 return "invalid_json"
-            actual = _resolve_json_key(data, required_key)
-            if actual is _MISSING:
-                return "missing_key"
-            if request.expected:
-                expected = request.expected[0]
-                if type(actual) is not type(expected) or actual != expected:
-                    return "value_mismatch"
+            if required_key is not None:
+                actual = _resolve_json_key(data, required_key)
+                if actual is _MISSING:
+                    return "missing_key"
+                if request.expected:
+                    expected = request.expected[0]
+                    if type(actual) is not type(expected) or actual != expected:
+                        return "value_mismatch"
+            if request.capture_shape and captured_shape is not None and not captured_shape:
+                captured_shape.append(extract_shape(data))
+            if request.shape is not None:
+                drifts = diff_shapes(request.shape, extract_shape(data), set(request.ignore_fields))
+                if drifts:
+                    if drift_out is not None:
+                        for item in drifts:
+                            if item not in drift_out and len(drift_out) < 10:
+                                drift_out.append(item)
+                    return "shape_drift"
         return "ok"
     except (OSError, HTTPException):
         if not owns_connection:
@@ -111,17 +126,24 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     results = Counter()
     failures = []
     durations = []
+    captured_shape: list[dict] = []
+    drift_lines: list[str] = []
+    probe_kwargs: dict = {}
+    if request.capture_shape:
+        probe_kwargs["captured_shape"] = captured_shape
+    if request.shape is not None:
+        probe_kwargs["drift_out"] = drift_lines
     if readiness in ("ok", "skipped"):
         conn = _make_connection(port, request) if request.keep_alive else None
         try:
             for index in range(1, samples + 1):
                 started = time.perf_counter_ns()
                 if conn is not None:
-                    result = probe(port, work, key, read_body=True, request=request, connection=conn)
+                    result = probe(port, work, key, read_body=True, request=request, connection=conn, **probe_kwargs)
                     if result == "transport_error":
                         conn = _make_connection(port, request)
                 else:
-                    result = probe(port, work, key, read_body=True, request=request)
+                    result = probe(port, work, key, read_body=True, request=request, **probe_kwargs)
                 durations.append(time.perf_counter_ns() - started)
                 results[result] += 1
                 if result != "ok":
@@ -134,14 +156,19 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     p95_ns = sorted(durations)[(95 * total - 1) // 100] if total else None
     slow = max_p95_ms is not None and total > 0 and p95_ns > max_p95_ms * 1_000_000
     passed = total > 0 and 100 * results["ok"] >= min_pct * total and not slow
-    return {"decision": "pass" if passed else "block", "port": port, "ready": readiness,
-            "samples": total, "minimum_pct": min_pct,
-            "error_pct": round(100 * (total - results["ok"]) / total, 2) if total else None,
-            "p95_ms": p95_ns / 1_000_000 if total else None, "max_p95_ms": max_p95_ms,
-            "latency_exceeded": slow,
-            "durations_ms": [ns / 1_000_000 for ns in durations],
-            "success_pct": round(100 * results["ok"] / total, 2) if total else None,
-            "outcomes": dict(results), "failures": failures}
+    report = {"decision": "pass" if passed else "block", "port": port, "ready": readiness,
+              "samples": total, "minimum_pct": min_pct,
+              "error_pct": round(100 * (total - results["ok"]) / total, 2) if total else None,
+              "p95_ms": p95_ns / 1_000_000 if total else None, "max_p95_ms": max_p95_ms,
+              "latency_exceeded": slow,
+              "durations_ms": [ns / 1_000_000 for ns in durations],
+              "success_pct": round(100 * results["ok"] / total, 2) if total else None,
+              "outcomes": dict(results), "failures": failures}
+    if drift_lines:
+        report["drift"] = drift_lines
+    if captured_shape:
+        report["captured_shape"] = captured_shape[0]
+    return report
 
 
 def compare(baseline, candidate, max_drop_pp):
@@ -207,12 +234,14 @@ def prometheus(report):
 
 def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     allowed = {"config", "format", "junit", "html", "https", "ca_file", "method",
-               "interactive", "keep_alive", "ready_retries", "ready_retry_delay_ms"}
+               "interactive", "keep_alive", "ready_retries", "ready_retry_delay_ms", "ignore_field"}
     disallowed = any(
-        v is not None and v is not False and not (k == "ready_retries" and v == 0) and not (k == "ready_retry_delay_ms" and v == 250)
+        v is not None and v is not False and v != []
+        and not (k == "ready_retries" and v == 0)
+        and not (k == "ready_retry_delay_ms" and v == 250)
         for k, v in vars(args).items() if k not in allowed
     )
-    if disallowed or args.method != "GET" or args.format == "prometheus":
+    if disallowed or args.ignore_field or args.method != "GET" or args.format == "prometheus":
         parser.error("--config supports GET, HTTPS, JUnit, HTML, keep-alive and text or JSON output")
     try:
         args.port, endpoints = load_policy(args.config)
@@ -285,6 +314,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-pct", type=int)
     parser.add_argument("--max-p95-ms", type=int, help="block if p95 work duration exceeds this many milliseconds")
     parser.add_argument("--require-key", help="require a top-level or dot-path JSON key on work responses")
+    parser.add_argument("--save-shape", metavar="FILE", help="save JSON response field names and types (no values)")
+    parser.add_argument("--check-shape", metavar="FILE", help="block if response removes fields or changes types")
+    parser.add_argument("--ignore-field", action="append", default=[], metavar="PATH",
+                        help="ignore a field path during --check-shape (repeatable)")
     parser.add_argument("--format", choices=["json", "text", "prometheus"])
     return parser
 
@@ -345,8 +378,14 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--expect-json requires --require-key")
         expected = assertion(args.expect_json) if args.expect_json is not None else ()
         expected_statuses = parse_status_codes(args.expect_status) if args.expect_status is not None else (200,)
+        if args.save_shape and args.check_shape:
+            parser.error("use either --save-shape or --check-shape, not both")
+        if args.ignore_field and not args.check_shape:
+            parser.error("--ignore-field requires --check-shape")
+        expected_shape = load_shape(args.check_shape) if args.check_shape else None
         request = replace(request_options(args), timeout_ms=timeout, expected=expected,
-                          expected_statuses=expected_statuses)
+                          expected_statuses=expected_statuses, shape=expected_shape,
+                          ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape))
     except ValueError as exc:
         parser.error(str(exc))
     if args.interactive:
@@ -384,6 +423,15 @@ def main(argv: list[str] | None = None) -> int:
         report = measure(args.port)
     if baseline is not None:
         report = compare(baseline, report, args.max_drop_pp or 0)
+    captured = report.pop("captured_shape", None)
+    if args.save_shape:
+        if captured is None:
+            parser.error("could not capture a JSON response shape")
+        try:
+            save_shape(args.save_shape, captured)
+        except OSError as exc:
+            parser.error(f"cannot write shape file: {exc}")
+        print(f"Saved response shape to {args.save_shape}. Review field names before committing.", file=sys.stderr)
     report["explanation"] = explain(report)
     _emit_single_output(args, parser, report)
     return int(report["decision"] != "pass")

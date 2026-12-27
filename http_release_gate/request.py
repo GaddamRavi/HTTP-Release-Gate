@@ -13,6 +13,9 @@ class Request:
     expected: tuple = ()
     expected_statuses: tuple[int, ...] = (200,)
     keep_alive: bool = False
+    shape: dict | None = field(default=None, repr=False)
+    ignore_fields: tuple[str, ...] = ()
+    capture_shape: bool = False
     tls: ssl.SSLContext | None = None
     authorization: str | None = field(default=None, repr=False)
     body: bytes | None = field(default=None, repr=False)

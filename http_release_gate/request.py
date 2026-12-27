@@ -11,9 +11,22 @@ import ssl
 class Request:
     timeout_ms: int = 2000
     expected: tuple = ()
+    expected_statuses: tuple[int, ...] = (200,)
+    keep_alive: bool = False
     tls: ssl.SSLContext | None = None
     authorization: str | None = field(default=None, repr=False)
     body: bytes | None = field(default=None, repr=False)
+
+
+def parse_status_codes(value: str) -> tuple[int, ...]:
+    """Parse a comma-separated list of HTTP status codes (100-599)."""
+    parts = [part.strip() for part in value.split(",")]
+    if not parts or len(parts) > 10 or any(not part.isdigit() for part in parts):
+        raise ValueError("expect-status must be 1 to 10 HTTP status codes separated by commas")
+    codes = tuple(int(part) for part in parts)
+    if any(not 100 <= code <= 599 for code in codes):
+        raise ValueError("expect-status codes must be between 100 and 599")
+    return codes
 
 
 def path(value):
@@ -67,4 +80,9 @@ def request_options(args):
             tls = ssl.create_default_context(cafile=args.ca_file)
         except (OSError, ValueError):
             raise ValueError("could not load TLS trust settings") from None
-    return Request(tls=tls, authorization=authorization, body=body)
+    return Request(
+        keep_alive=bool(getattr(args, "keep_alive", False)),
+        tls=tls,
+        authorization=authorization,
+        body=body,
+    )

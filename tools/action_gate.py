@@ -9,7 +9,7 @@ import sys
 def main():
     cli = Path(__file__).resolve().parents[1] / "release_check.py"
     command = [sys.executable, "-E", "-s", str(cli), "--format=json"]
-    for option, name in (("port", "PORT"), ("config", "CONFIG"), ("junit", "JUNIT"),
+    for option, name in (("port", "PORT"), ("config", "CONFIG"), ("junit", "JUNIT"), ("html", "HTML"),
                          ("timeout-ms", "TIMEOUT"), ("expect-json", "EXPECT"), ("route", "ROUTE"), ("work", "WORK"),
                          ("ready", "READY"), ("samples", "SAMPLES"), ("min-pct", "MIN"),
                          ("baseline-port", "BASELINE"), ("max-drop-pp", "DROP"),
@@ -44,8 +44,11 @@ def main():
             print("| Endpoint | Decision | Success | p95 (ms) | Explanation |", file=summary)
             print("| --- | --- | ---: | ---: | --- |", file=summary)
             for index, row in enumerate(report["endpoints"], 1):
-                print(f"| {index} | {row['decision']} | {row['success_pct']}% | "
-                      f"{row['p95_ms']:.2f} | {row['explanation']} |", file=summary)
+                label = row.get("name") or str(index)
+                pct_str = "Skipped" if row["success_pct"] is None else f"{row['success_pct']}%"
+                p95_str = "Skipped" if row["p95_ms"] is None else f"{row['p95_ms']:.2f}"
+                print(f"| {label} | {row['decision']} | {pct_str} | "
+                      f"{p95_str} | {row['explanation']} |", file=summary)
         return result.returncode
     pct = report["success_pct"]
     success = "Skipped" if pct is None else f"{pct:g}%"

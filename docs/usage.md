@@ -11,7 +11,10 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For Action inp
 | `port` | Required | Candidate port from 1 to 65535 |
 | `route` | Off | Sample just this path. The report shows readiness as skipped. |
 | `ready`, `work` | `/ready`, `/work` | Without `route`, check readiness once before sampling a different path. |
-| `require-key` | Off | Require this top-level key in a JSON object. Values are not checked. |
+| `require-key` | Off | Require this top-level or dot-separated nested key in a JSON object. |
+| `expect-status` | `200` | Comma-separated expected HTTP status codes (100–599). |
+| `ready-retries` | `0` | Retry failed readiness probes up to N times (`ready-retry-delay-ms` default `250`). |
+| `keep-alive` | Off | Reuse one TCP/TLS connection across sequential work samples. |
 | `samples` | 20 GET, 1 POST | Send 1–100 sequential requests. |
 | `min-pct` | 95 | Require 1–100 percent success, in whole numbers. |
 | `max-p95-ms` | Off | Positive whole milliseconds. |
@@ -132,7 +135,7 @@ endpoints:
 
 Every route is checked in order, even after a block. Each must meet its own thresholds. The output uses endpoint numbers in file order to avoid disclosing URLs or expected values. A failed policy exits 1. Invalid configuration exits 2 before sending traffic. Files must fit in 64 KiB. Duplicate keys, anchors, aliases, explicit tags and unknown options are rejected.
 
-The top-level port and endpoints are required. Each endpoint needs a route. Defaults are 20 samples and 95% minimum success. Endpoint timeout overrides the file timeout. The optional p95 budget ranges from 1 to 3600000 ms. Suite mode supports `--https`, `--ca-file`, text, JSON and JUnit. Use single-check mode for authenticated calls, POST, comparisons, readiness, HTML and Prometheus.
+The top-level port and endpoints are required. Each endpoint needs a route. Optional `name` (non-sensitive label for reports) and `expect-status` (integer or list of status codes) are supported per endpoint. Defaults are 20 samples and 95% minimum success. Endpoint timeout overrides the file timeout. The optional p95 budget ranges from 1 to 3600000 ms. Suite mode supports `--https`, `--ca-file`, `--keep-alive`, `--html`, text, JSON and JUnit. Use single-check mode for authenticated calls, POST, comparisons, readiness, and Prometheus.
 
 ### Values, timeouts and JUnit
 

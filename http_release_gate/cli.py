@@ -8,7 +8,7 @@ import time
 
 from .report import explain, html_report, latency, percent
 from .lab import LabService, serve
-from .request import Request, path, request_options
+from .request import Request, path, reject_constant, request_options
 
 MAX_BODY = 65536
 MAX_WORK_BODY = 1024 * 1024
@@ -40,7 +40,7 @@ def probe(port, endpoint, required_key=None, *, read_body=False, request=Request
                 return "truncated_body"
         if required_key is not None:
             try:
-                data = json.loads(body)
+                data = json.loads(body, parse_constant=reject_constant)
             except (ValueError, RecursionError):
                 return "invalid_json"
             if not isinstance(data, dict) or required_key not in data:

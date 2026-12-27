@@ -36,6 +36,8 @@ class Handler(BaseHTTPRequestHandler):
             code = 503
         elif self.path == "/login":
             body = b"<html>Log in</html>"
+        elif self.path in ("/NaN", "/Infinity", "/-Infinity"):
+            body = ('{"products":[' + self.path[1:] + ']}').encode("ascii")
         elif self.path == "/error":
             body = b'{"error":"login required"}'
         elif self.path == "/redirect":
@@ -100,6 +102,13 @@ class Tests(unittest.TestCase):
 
     def test_html(self):
         self.assertEqual(probe(self.port, "/login", "products"), "invalid_json")
+
+    def test_invalid_json_numbers(self):
+        for route in ("/NaN", "/Infinity", "/-Infinity"):
+            with self.subTest(route=route):
+                result = invoke(self.port, "--route", route, "--samples", "1", "--require-key", "products")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["outcomes"], {"invalid_json": 1})
 
     def test_wrong_json(self):
         self.assertEqual(probe(self.port, "/error", "products"), "missing_key")

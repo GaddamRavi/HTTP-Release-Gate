@@ -134,7 +134,7 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     p95_ns = sorted(durations)[(95 * total - 1) // 100] if total else None
     slow = max_p95_ms is not None and total > 0 and p95_ns > max_p95_ms * 1_000_000
     passed = total > 0 and 100 * results["ok"] >= min_pct * total and not slow
-    return {"decision": "pass" if passed else "block", "ready": readiness,
+    return {"decision": "pass" if passed else "block", "port": port, "ready": readiness,
             "samples": total, "minimum_pct": min_pct,
             "error_pct": round(100 * (total - results["ok"]) / total, 2) if total else None,
             "p95_ms": p95_ns / 1_000_000 if total else None, "max_p95_ms": max_p95_ms,

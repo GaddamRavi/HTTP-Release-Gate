@@ -89,6 +89,37 @@ li{{background:#174a46;color:#99f3de;font:600 14px/2.6 monospace;text-align:cent
 """
 
 
+def _markdown_cell(value: str) -> str:
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def markdown_table(headers: list[str], rows: list[list[str]]) -> str:
+    lines = ["| " + " | ".join(headers) + " |",
+             "| " + " | ".join("---" for _ in headers) + " |"]
+    for row in rows:
+        lines.append("| " + " | ".join(_markdown_cell(cell) for cell in row) + " |")
+    return "\n".join(lines)
+
+
+def markdown_report(report: dict) -> str:
+    """Render a GitHub-flavored Markdown summary for one check."""
+    return markdown_table(
+        ["Decision", "Readiness", "Success", "p95", "Explanation"],
+        [[report["decision"].upper(), report["ready"], percent(report), latency(report),
+          explain(report)]],
+    )
+
+
+def markdown_suite_report(decision: str, reports: list[dict]) -> str:
+    """Render a GitHub-flavored Markdown summary for a YAML policy run."""
+    rows = []
+    for index, report in enumerate(reports, 1):
+        rows.append([report.get("name") or f"Endpoint {index}", report["decision"].upper(),
+                     report["ready"], percent(report), latency(report), explain(report)])
+    table = markdown_table(["Endpoint", "Decision", "Readiness", "Success", "p95", "Explanation"], rows)
+    return f"**Overall decision: {decision.upper()}**\n\n{table}"
+
+
 def html_report(report: dict) -> str:
     decision = report["decision"].upper()
     label = "Synthetic demo" if "demo" in report else "Local HTTP check"

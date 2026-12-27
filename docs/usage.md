@@ -79,7 +79,7 @@ The default timeout is two seconds per blocking socket operation. Set a separate
 | 1 | A check blocked the build | Hold promotion and inspect the explanation |
 | 2 | Invalid configuration or report write failure | Correct the job and rerun |
 
-The CLI prints text in a terminal and JSON when piped. Select `--format text`, `--format json` or [Prometheus](prometheus.md). JSON includes ordered durations and one-based failure positions. Use `--html` with a new filename to create a standalone report. Reports omit URLs, authorization values and request and response bodies.
+The CLI prints text in a terminal and JSON when piped. Select `--format text`, `--format json`, `--format markdown` or [Prometheus](prometheus.md). Markdown prints a GitHub-flavored summary table for CI pull request comments, for one check or a `--config` suite. JSON includes ordered durations and one-based failure positions. Use `--html` with a new filename to create a standalone report. Reports omit URLs, authorization values and request and response bodies.
 
 GitHub Actions adds a job summary and outputs `decision`, `success-pct`, `error-pct` and `p95-ms`. Numeric outputs are empty when readiness fails. A block fails the step.
 

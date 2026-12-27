@@ -15,11 +15,11 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For Action inp
 | `expect-status` | `200` | Comma-separated expected HTTP status codes (100–599). |
 | `ready-retries` | `0` | Retry failed readiness probes up to N times (`ready-retry-delay-ms` default `250`). |
 | `keep-alive` | Off | Reuse one TCP/TLS connection across sequential work samples. |
-| `samples` | 20 GET, 1 POST | Send 1–100 sequential requests. |
+| `samples` | 20 GET/HEAD, 1 POST | Send 1–100 sequential requests. |
 | `min-pct` | 95 | Require 1–100 percent success, in whole numbers. |
 | `max-p95-ms` | Off | Positive whole milliseconds. |
 | `https`, `ca-file` | Off, system trust | Enable verified TLS. Optionally provide a PEM CA bundle. |
-| `method` | GET | POST requires a JSON body. |
+| `method` | GET | HEAD checks status and headers without reading a response body. POST requires a JSON body. |
 | `baseline-port`, `max-drop-pp` | Off, 0 | Compare with another port and allow a drop in percentage points. |
 
 Use an ASCII path beginning with a single slash. URL-encode spaces and non-ASCII characters. Query strings are sent as written. Quote paths in the shell. Keep secrets out of URLs because command arguments, workflow files and server logs can expose them.

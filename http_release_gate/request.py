@@ -16,6 +16,7 @@ class Request:
     tls: ssl.SSLContext | None = None
     authorization: str | None = field(default=None, repr=False)
     body: bytes | None = field(default=None, repr=False)
+    method: str = "GET"
 
 
 def parse_status_codes(value: str) -> tuple[int, ...]:
@@ -53,12 +54,14 @@ def reject_constant(_):
 
 def request_options(args):
     if args.port is None and (args.route or args.auth_env is not None or args.https or
-                              args.ca_file is not None or args.method == "POST" or args.json_env is not None):
-        raise ValueError("single-route checks, authorization, POST and HTTPS require --port")
+                              args.ca_file is not None or args.method != "GET" or args.json_env is not None):
+        raise ValueError("single-route checks, authorization, non-GET methods and HTTPS require --port")
     if args.baseline_port is not None and (args.auth_env is not None or args.method == "POST"):
         raise ValueError("authorization and POST require a single target")
     if (args.method == "POST") != (args.json_env is not None):
         raise ValueError("use --method POST and --json-env together")
+    if args.method == "HEAD" and args.require_key is not None:
+        raise ValueError("--require-key cannot be used with --method HEAD")
     authorization = body = tls = None
     if args.auth_env is not None:
         authorization = env_value(args.auth_env)
@@ -85,4 +88,5 @@ def request_options(args):
         tls=tls,
         authorization=authorization,
         body=body,
+        method=args.method,
     )

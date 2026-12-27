@@ -25,11 +25,13 @@ def main():
         if flag == "true":
             command.append(option)
     method = os.environ.get("CHECK_METHOD", "GET")
-    if method not in ("GET", "POST"):
-        print("method must be GET or POST", file=sys.stderr)
+    if method not in ("GET", "HEAD", "POST"):
+        print("method must be GET, HEAD or POST", file=sys.stderr)
         return 2
     if method == "POST":
         command.extend(["--method=POST", "--json-env=HTTP_RELEASE_GATE_JSON"])
+    elif method == "HEAD":
+        command.append("--method=HEAD")
     result = subprocess.run(command, stdout=subprocess.PIPE, text=True)
     if result.returncode not in (0, 1) or not result.stdout:
         return 2

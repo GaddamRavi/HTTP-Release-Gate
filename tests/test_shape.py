@@ -20,6 +20,11 @@ class _ShapeHandler(BaseHTTPRequestHandler):
             "/v1-extra": {"items": [{"price": 12, "stock": 3, "secret": "still-here", "currency": "USD"}], "total": 1, "page": 1},
             "/v2-drift": {"items": [{"price": "19.99", "secret": "still-here"}], "total": 1},
             "/v1-empty": {"items": [], "total": 0},
+            "/v1-partial-missing": {"items": [{"price": 10, "stock": 5, "secret": "a"}, {"stock": 2, "secret": "b"}], "total": 2},
+            "/v1-optional-src": {"items": [{"price": 10, "note": "hi"}, {"price": 20}], "total": 2},
+            "/v1-optional-ok": {"items": [{"price": 10}, {"price": 20}], "total": 2},
+            "/nullable-ok": [None, {"a": 1}],
+            "/nullable-missing": [None, {}],
         }
         data = payloads.get(self.path, {"ok": True})
         body = json.dumps(data).encode("utf-8")
@@ -134,3 +139,109 @@ class ShapeTests(unittest.TestCase):
                 self.invoke("--port", str(self.port), "--ignore-field", "items[].price")[0],
                 2,
             )
+
+    def test_partial_missing_array_item_field_is_blocked_and_optional_is_tracked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shape_file = Path(tmp) / "shape.json"
+            self.assertEqual(
+                self.invoke("--port", str(self.port), "--route", "/v1", "--samples", "1",
+                            "--save-shape", str(shape_file))[0],
+                0,
+            )
+            # Item 1 has price, item 2 is missing price -> must block!
+            code, out, _ = self.invoke(
+                "--port", str(self.port), "--route", "/v1-partial-missing", "--samples", "1",
+                "--check-shape", str(shape_file),
+            )
+            self.assertEqual(code, 1, out)
+            self.assertIn("items[].price  missing", json.loads(out)["drift"])
+
+            # Optional field in saved shape is marked optional and allowed to be omitted
+            opt_file = Path(tmp) / "opt.json"
+            self.assertEqual(
+                self.invoke("--port", str(self.port), "--route", "/v1-optional-src", "--samples", "1",
+                            "--save-shape", str(opt_file))[0],
+                0,
+            )
+            saved = json.loads(opt_file.read_text(encoding="utf-8"))
+            self.assertTrue(saved["fields"]["items"]["items"]["fields"]["note"]["optional"])
+            self.assertNotIn("optional", saved["fields"]["items"]["items"]["fields"]["price"])
+            self.assertEqual(
+                self.invoke("--port", str(self.port), "--route", "/v1-optional-ok", "--samples", "1",
+                            "--check-shape", str(opt_file))[0],
+                0,
+            )
+
+    def test_nullable_object_preserves_field_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shape_file = Path(tmp) / "nullable.json"
+            self.assertEqual(
+                self.invoke("--port", str(self.port), "--route", "/nullable-ok", "--samples", "1",
+                            "--save-shape", str(shape_file))[0],
+                0,
+            )
+            saved = json.loads(shape_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["items"]["type"], ["null", "object"])
+            self.assertIn("a", saved["items"]["fields"])
+
+            code, out, _ = self.invoke(
+                "--port", str(self.port), "--route", "/nullable-missing", "--samples", "1",
+                "--check-shape", str(shape_file),
+            )
+            self.assertEqual(code, 1, out)
+            self.assertIn("[].a  missing", json.loads(out)["drift"])
+
+    def test_malformed_nested_shape_file_exits_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for bad in [
+                {"type": "object", "fields": {"a": {}}},
+                {"type": "object"},
+                {"type": "array"},
+                {"type": "bogus"},
+                {"type": "object", "fields": {"a": {"type": "number", "optional": "yes"}}},
+            ]:
+                shape_file = Path(tmp) / "bad.json"
+                shape_file.write_text(json.dumps(bad), encoding="utf-8")
+                code, _, err = self.invoke(
+                    "--port", str(self.port), "--route", "/v1", "--samples", "1",
+                    "--check-shape", str(shape_file),
+                )
+                self.assertEqual(code, 2, (bad, err))
+
+    def test_action_gate_shape_inputs(self):
+        import os
+        import subprocess
+        import sys
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            shape_file = Path(tmp) / "shape.json"
+            outputs = Path(tmp) / "outputs"
+            summary = Path(tmp) / "summary"
+            env_save = dict(
+                os.environ,
+                CHECK_PORT=str(self.port), CHECK_ROUTE="/v1", CHECK_SAMPLES="1",
+                CHECK_SAVE_SHAPE=str(shape_file),
+                GITHUB_OUTPUT=str(outputs), GITHUB_STEP_SUMMARY=str(summary),
+            )
+            res_save = subprocess.run(
+                [sys.executable, str(root / "tools/action_gate.py")],
+                env=env_save, cwd=tmp, capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(res_save.returncode, 0, res_save.stderr)
+            self.assertTrue(shape_file.exists())
+
+            env_check = dict(
+                os.environ,
+                CHECK_PORT=str(self.port), CHECK_ROUTE="/v2-drift", CHECK_SAMPLES="1",
+                CHECK_CHECK_SHAPE=str(shape_file),
+                CHECK_IGNORE_FIELDS="items[].stock",
+                GITHUB_OUTPUT=str(outputs), GITHUB_STEP_SUMMARY=str(summary),
+            )
+            res_check = subprocess.run(
+                [sys.executable, str(root / "tools/action_gate.py")],
+                env=env_check, cwd=tmp, capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(res_check.returncode, 1, res_check.stderr)
+            text = summary.read_text(encoding="utf-8")
+            self.assertIn("items[].price  was number, now string", text)
+            self.assertNotIn("items[].stock", text)

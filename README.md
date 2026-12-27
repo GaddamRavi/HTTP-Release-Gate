@@ -45,7 +45,14 @@ For nested JSON payloads or services that take a moment to boot:
 http-release-gate --port 8001 --require-key data.products --ready-retries 3
 ```
 
-See the [full CLI & YAML reference](docs/usage.md) for `--expect-status`, `--keep-alive`, YAML suites, and HTML/JUnit reports.
+To catch response drift without writing per-field assertions, record the field names and types from your main branch and check pull requests against that file:
+
+```sh
+http-release-gate --port 8001 --route /api/products --samples 1 --save-shape shape.json
+http-release-gate --port 8001 --route /api/products --check-shape shape.json
+```
+
+See the [full CLI & YAML reference](docs/usage.md) for `--expect-status`, `--keep-alive`, `--ignore-field`, YAML suites, and HTML/JUnit reports.
 
 For a standalone download, get [release-check.pyz](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v0.6.0/release-check.pyz) and run `python3 release-check.pyz --demo healthy`. The [GitHub release](https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v0.6.0) includes the wheel and checksums.
 

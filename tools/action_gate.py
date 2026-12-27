@@ -13,10 +13,16 @@ def main():
                          ("timeout-ms", "TIMEOUT"), ("expect-json", "EXPECT"), ("route", "ROUTE"), ("work", "WORK"),
                          ("ready", "READY"), ("samples", "SAMPLES"), ("min-pct", "MIN"),
                          ("baseline-port", "BASELINE"), ("max-drop-pp", "DROP"),
-                         ("max-p95-ms", "P95"), ("require-key", "KEY"), ("ca-file", "CA")):
+                         ("max-p95-ms", "P95"), ("require-key", "KEY"), ("ca-file", "CA"),
+                         ("save-shape", "SAVE_SHAPE"), ("check-shape", "CHECK_SHAPE")):
         value = os.environ.get("CHECK_" + name)
         if value:
             command.append(f"--{option}={value}")
+    raw_ignore = os.environ.get("CHECK_IGNORE_FIELDS", "")
+    for item in raw_ignore.replace(",", "\n").splitlines():
+        field = item.strip()
+        if field:
+            command.append(f"--ignore-field={field}")
     for name, option in (("CHECK_HTTPS", "--https"), ("CHECK_AUTH", "--auth-env=HTTP_RELEASE_GATE_AUTHORIZATION")):
         flag = os.environ.get(name, "false").lower()
         if flag not in ("true", "false"):
@@ -78,6 +84,8 @@ def main():
         failures = [f"{count} × `{key}`" for key, count in report["outcomes"].items() if key != "ok"]
         if failures:
             print("\n" + ", ".join(failures), file=summary)
+        if report.get("drift"):
+            print("\n**Shape drift:**\n" + "\n".join(f"- `{line}`" for line in report["drift"]), file=summary)
     return result.returncode
 
 

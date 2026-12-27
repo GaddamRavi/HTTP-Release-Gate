@@ -2,6 +2,7 @@
 import json
 
 MAX_SHAPE_BYTES = 65536
+_VALID_TYPES = {"null", "boolean", "number", "string", "array", "object"}
 
 
 def _json_type(value: object) -> str:
@@ -20,23 +21,44 @@ def _json_type(value: object) -> str:
     raise ValueError(f"unsupported JSON value type: {type(value).__name__}")
 
 
+def _type_set(node: dict) -> set[str]:
+    kind = node["type"]
+    return set(kind) if isinstance(kind, list) else {kind}
+
+
+def _merge_object_fields(left_fields: dict, right_fields: dict) -> dict:
+    merged: dict = {}
+    all_keys = sorted(set(left_fields) | set(right_fields))
+    for key in all_keys:
+        in_left = key in left_fields
+        in_right = key in right_fields
+        if in_left and in_right:
+            combined = _merge_shapes(left_fields[key], right_fields[key])
+            if left_fields[key].get("optional") or right_fields[key].get("optional"):
+                combined = {**combined, "optional": True}
+            merged[key] = combined
+        else:
+            existing = left_fields[key] if in_left else right_fields[key]
+            merged[key] = {**existing, "optional": True}
+    return merged
+
+
 def _merge_shapes(left: dict, right: dict) -> dict:
-    if left["type"] != right["type"]:
-        types = set(left["type"] if isinstance(left["type"], list) else [left["type"]])
-        types.update(right["type"] if isinstance(right["type"], list) else [right["type"]])
-        return {"type": sorted(types)}
-    if left["type"] == "object":
-        merged = dict(left["fields"])
-        for key, schema in right["fields"].items():
-            merged[key] = _merge_shapes(merged[key], schema) if key in merged else schema
-        return {"type": "object", "fields": dict(sorted(merged.items()))}
-    if left["type"] == "array":
-        if left["items"] is None:
-            return right
-        if right["items"] is None:
-            return left
-        return {"type": "array", "items": _merge_shapes(left["items"], right["items"])}
-    return left
+    types = _type_set(left) | _type_set(right)
+    merged: dict = {"type": sorted(types) if len(types) > 1 else next(iter(types))}
+    if "object" in types:
+        if "fields" in left and "fields" in right:
+            merged["fields"] = _merge_object_fields(left["fields"], right["fields"])
+        else:
+            merged["fields"] = dict(left.get("fields") or right.get("fields", {}))
+    if "array" in types:
+        left_items = left.get("items")
+        right_items = right.get("items")
+        if left_items is not None and right_items is not None:
+            merged["items"] = _merge_shapes(left_items, right_items)
+        else:
+            merged["items"] = left_items if left_items is not None else right_items
+    return merged
 
 
 def extract_shape(data: object) -> dict:
@@ -70,28 +92,63 @@ def diff_shapes(expected: dict, actual: dict, ignore: set[str] | None = None, pr
     ignored = ignore or set()
     if prefix and prefix in ignored:
         return []
-    if expected["type"] != actual["type"]:
+    exp_types = _type_set(expected)
+    act_types = _type_set(actual)
+    if not act_types.issubset(exp_types):
         label = prefix or "<root>"
         return [f"{label}  was {_format_type(expected['type'])}, now {_format_type(actual['type'])}"]
     drifts: list[str] = []
-    if expected["type"] == "object":
+    if "object" in exp_types and "object" in act_types:
         exp_fields = expected.get("fields", {})
         act_fields = actual.get("fields", {})
         for key, exp_child in exp_fields.items():
             child_path = f"{prefix}.{key}" if prefix else key
             if child_path in ignored:
                 continue
+            is_optional = bool(exp_child.get("optional"))
             if key not in act_fields:
+                if not is_optional:
+                    drifts.append(f"{child_path}  missing")
+                continue
+            act_child = act_fields[key]
+            if not is_optional and act_child.get("optional"):
                 drifts.append(f"{child_path}  missing")
-            else:
-                drifts.extend(diff_shapes(exp_child, act_fields[key], ignored, child_path))
-    elif expected["type"] == "array":
+                continue
+            drifts.extend(diff_shapes(exp_child, act_child, ignored, child_path))
+    if "array" in exp_types and "array" in act_types:
         exp_items = expected.get("items")
         act_items = actual.get("items")
         if exp_items is not None and act_items is not None:
             item_path = f"{prefix}[]" if prefix else "[]"
             drifts.extend(diff_shapes(exp_items, act_items, ignored, item_path))
     return drifts
+
+
+def _validate_shape_node(node: object, path: str = "<root>") -> None:
+    if not isinstance(node, dict):
+        raise ValueError(f"invalid shape at {path}: expected object")
+    kind = node.get("type")
+    if isinstance(kind, str):
+        if kind not in _VALID_TYPES:
+            raise ValueError(f"invalid shape at {path}: unknown type {kind!r}")
+        types = {kind}
+    elif isinstance(kind, list) and kind and all(isinstance(t, str) and t in _VALID_TYPES for t in kind):
+        types = set(kind)
+    else:
+        raise ValueError(f"invalid shape at {path}: 'type' must be a valid JSON type or list of types")
+    if "optional" in node and not isinstance(node["optional"], bool):
+        raise ValueError(f"invalid shape at {path}: 'optional' must be a boolean")
+    if "object" in types:
+        fields = node.get("fields")
+        if not isinstance(fields, dict) or any(not isinstance(k, str) for k in fields):
+            raise ValueError(f"invalid shape at {path}: object shape requires a 'fields' mapping")
+        for key, child in fields.items():
+            _validate_shape_node(child, f"{path}.{key}" if path != "<root>" else key)
+    if "array" in types:
+        if "items" not in node:
+            raise ValueError(f"invalid shape at {path}: array shape requires an 'items' field")
+        if node["items"] is not None:
+            _validate_shape_node(node["items"], f"{path}[]" if path != "<root>" else "[]")
 
 
 def load_shape(filename: str) -> dict:
@@ -104,8 +161,7 @@ def load_shape(filename: str) -> dict:
         data = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ValueError(f"invalid shape file: {exc}") from None
-    if not isinstance(data, dict) or "type" not in data:
-        raise ValueError("shape file must contain a JSON object with a 'type' field")
+    _validate_shape_node(data)
     return data
 
 

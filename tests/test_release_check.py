@@ -8,8 +8,6 @@ import threading
 import unittest
 
 from release_check import check, probe
-
-
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.count += 1
@@ -26,8 +24,14 @@ class Handler(BaseHTTPRequestHandler):
             body = b'{"error":"login required"}'
         elif self.path == "/redirect":
             code = 302
+        elif self.path == "/exact":
+            base_json = '{"products":[]}'
+            body = (base_json + " " * (65536 - len(base_json))).encode("ascii")
+            assert len(body) == 65536
         elif self.path == "/big":
-            body = b" " * 65537
+            base_json = '{"products":[]}'
+            body = (base_json + " " * (65537 - len(base_json))).encode("ascii")
+            assert len(body) == 65537
         self.send_response(code)
         if code == 302:
             self.send_header("Location", "/products")
@@ -35,15 +39,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *args):
-        pass
-
 
 def invoke(port, *args):
     return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1].joinpath("release_check.py")),
                            "--port", str(port), *args], capture_output=True, text=True, timeout=10)
-
-
 class Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -83,6 +82,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(probe(self.port, "/error", "products"), "missing_key")
 
     def test_size_limit(self):
+        self.assertEqual(probe(self.port, "/exact", "products"), "ok")
         self.assertEqual(probe(self.port, "/big", "products"), "body_too_large")
 
     def test_redirect(self):

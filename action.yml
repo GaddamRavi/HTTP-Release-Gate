@@ -23,6 +23,15 @@ inputs:
   expect-json:
     description: Exact JSON scalar for require-key
     default: ''
+  save-shape:
+    description: Save JSON response field names and types to a new file
+    default: ''
+  check-shape:
+    description: Block if response removes fields or changes types compared to this shape file
+    default: ''
+  ignore-fields:
+    description: Comma- or newline-separated field paths to ignore during check-shape
+    default: ''
   baseline-port:
     description: Optional local reference port
     default: ''
@@ -98,6 +107,9 @@ runs:
         CHECK_READY: ${{ inputs.ready }}
         CHECK_WORK: ${{ inputs.work }}
         CHECK_KEY: ${{ inputs.require-key }}
+        CHECK_SAVE_SHAPE: ${{ inputs.save-shape }}
+        CHECK_CHECK_SHAPE: ${{ inputs.check-shape }}
+        CHECK_IGNORE_FIELDS: ${{ inputs.ignore-fields }}
         CHECK_SAMPLES: ${{ inputs.samples }}
         CHECK_MIN: ${{ inputs.min-pct }}
         CHECK_P95: ${{ inputs.max-p95-ms }}

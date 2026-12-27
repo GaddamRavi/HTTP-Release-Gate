@@ -58,12 +58,8 @@ def card(name, sample):
             f'<ol>{"".join(cells)}</ol><div class="errors">{details}</div></section>')
 
 
-def html_report(report):
-    decision = report["decision"].upper()
-    label = "Synthetic demo" if "demo" in report else "Local HTTP check"
+def _render_html_shell(decision: str, label: str, summary: str, cards: str, footer: str) -> str:
     color = "#ffad92" if decision == "BLOCK" else "#70ecc2"
-    cards = card("Baseline", report["baseline"]) if "baseline" in report else ""
-    cards += card("Candidate", report)
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HTTP Release Gate · {decision}</title>
@@ -80,8 +76,30 @@ li{{background:#174a46;color:#99f3de;font:600 14px/2.6 monospace;text-align:cent
 .bad{{background:#75332e;color:#ffe1d7;text-decoration:underline}}.errors{{color:#ffb49d;font:15px/1.6 monospace}}
 .errors:not(:empty){{margin-top:12px}}@media(max-width:550px){{ol{{grid-template-columns:repeat(5,1fr)}}}}
 </style><main><header>HTTP Release Gate &nbsp; / &nbsp; {label}</header>
-<h1>{decision}</h1><p>{escape(explain(report))}</p>{cards}
-<footer>Minimum success {report['minimum_pct']}% · Each tile is one sequential request.
-Underlined numbers mark failures. Gold bars mark individual requests over the p95 limit.
-No deployment changes were made.</footer></main></html>
+<h1>{decision}</h1><p>{escape(summary)}</p>{cards}
+<footer>{footer}</footer></main></html>
 """
+
+
+def html_report(report: dict) -> str:
+    decision = report["decision"].upper()
+    label = "Synthetic demo" if "demo" in report else "Local HTTP check"
+    cards = card("Baseline", report["baseline"]) if "baseline" in report else ""
+    cards += card("Candidate", report)
+    footer = (f"Minimum success {report['minimum_pct']}% · Each tile is one sequential request. "
+              "Underlined numbers mark failures. Gold bars mark individual requests over the p95 limit. "
+              "No deployment changes were made.")
+    return _render_html_shell(decision, label, explain(report), cards, footer)
+
+
+def html_suite_report(decision: str, reports: list[dict]) -> str:
+    """Render a standalone HTML report for a multi-endpoint YAML policy run."""
+    upper = decision.upper()
+    cards = "".join(
+        card(escape(r.get("name") or f"Endpoint {i}"), r)
+        for i, r in enumerate(reports, 1)
+    )
+    summary = f"Checked {len(reports)} endpoint(s). Overall decision: {upper}."
+    footer = ("Each tile is one sequential request. Underlined numbers mark failures. "
+              "Gold bars mark individual requests over the p95 limit. No deployment changes were made.")
+    return _render_html_shell(upper, "YAML policy suite", summary, cards, footer)

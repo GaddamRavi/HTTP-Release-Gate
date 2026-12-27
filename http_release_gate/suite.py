@@ -17,6 +17,8 @@ class Endpoint:
     timeout: int
     key: str | None
     expected: tuple = ()
+    expected_statuses: tuple[int, ...] = (200,)
+    name: str | None = None
 
 
 def assertion(value):
@@ -67,10 +69,14 @@ def load_policy(filename):
     if type(rows) is not list or not 1 <= len(rows) <= 20:
         raise ValueError("provide 1 to 20 endpoints")
     endpoints = []
-    fields = {"route", "samples", "min-pct", "max-p95-ms", "timeout-ms", "require-key", "expect-json"}
+    fields = {"name", "route", "samples", "min-pct", "max-p95-ms", "timeout-ms",
+              "require-key", "expect-json", "expect-status"}
     for row in rows:
         if type(row) is not dict or set(row) - fields or type(row.get("route")) is not str:
             raise ValueError("each endpoint needs a route and supported fields only")
+        name = row.get("name")
+        if "name" in row and (type(name) is not str or not name or not name.isascii() or not name.isprintable() or len(name) > 64):
+            raise ValueError("endpoint name must be a nonempty printable ASCII string of at most 64 characters")
         try:
             route = path(row["route"])
         except argparse.ArgumentTypeError as exc:
@@ -83,11 +89,22 @@ def load_policy(filename):
             if not key or type(row["expect-json"]) is not str:
                 raise ValueError("expect-json requires require-key and a quoted JSON scalar")
             expected = assertion(row["expect-json"])
+        expected_statuses = (200,)
+        if "expect-status" in row:
+            raw_status = row["expect-status"]
+            if type(raw_status) is int:
+                if not 100 <= raw_status <= 599:
+                    raise ValueError("expect-status must be between 100 and 599")
+                expected_statuses = (raw_status,)
+            elif type(raw_status) is list and 1 <= len(raw_status) <= 10 and all(type(s) is int and 100 <= s <= 599 for s in raw_status):
+                expected_statuses = tuple(raw_status)
+            else:
+                raise ValueError("expect-status must be an integer or list of 1 to 10 status codes (100-599)")
         budget = integer(row["max-p95-ms"], "max-p95-ms", 3600000) if "max-p95-ms" in row else None
         endpoints.append(Endpoint(route, integer(row.get("samples", 20), "samples", 100),
                                   integer(row.get("min-pct", 95), "min-pct", 100), budget,
                                   integer(row.get("timeout-ms", timeout), "timeout-ms", 60000),
-                                  key, expected))
+                                  key, expected, expected_statuses, name))
     return port, endpoints
 
 
@@ -97,7 +114,8 @@ def write_junit(filename, reports):
                       failures=str(failed), errors="0", skipped="0")
     for index, item in enumerate(reports, 1):
         case = ET.SubElement(root, "testcase", classname="http_release_gate",
-                             name=f"endpoint-{index}", time=str(sum(item["durations_ms"]) / 1000))
+                             name=item.get("name") or f"endpoint-{index}",
+                             time=str(sum(item["durations_ms"]) / 1000))
         if item["decision"] != "pass":
             ET.SubElement(case, "failure", message=item["explanation"]).text = json.dumps(item["outcomes"])
     with open(filename, "xb") as output:

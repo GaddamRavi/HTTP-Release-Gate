@@ -8,20 +8,47 @@ import json
 import sys
 import time
 
-from .report import explain, html_report, latency, percent
+from .report import explain, html_report, html_suite_report, latency, percent
 from .lab import LabService, serve
-from .request import Request, path, reject_constant, request_options
+from .request import Request, parse_status_codes, path, reject_constant, request_options
 
 MAX_BODY = 65536
 MAX_WORK_BODY = 1024 * 1024
 
 
-def probe(port, endpoint, required_key=None, *, read_body=False, request=Request()):
+_MISSING = object()
+
+
+def _resolve_json_key(data: object, required_key: str) -> object:
+    """Resolve a top-level or dot-separated nested JSON key, returning _MISSING if absent."""
+    if not isinstance(data, dict):
+        return _MISSING
+    if required_key in data:
+        return data[required_key]
+    if "." not in required_key:
+        return _MISSING
+    current: object = data
+    for part in required_key.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return _MISSING
+        current = current[part]
+    return current
+
+
+def _make_connection(port: int, request: Request) -> HTTPConnection:
+    timeout = request.timeout_ms / 1000
     if request.tls:
-        connection = HTTPSConnection("127.0.0.1", port, timeout=request.timeout_ms / 1000, context=request.tls)
-    else:
-        connection = HTTPConnection("127.0.0.1", port, timeout=request.timeout_ms / 1000)
-    headers = {"Connection": "close"}
+        return HTTPSConnection("127.0.0.1", port, timeout=timeout, context=request.tls)
+    return HTTPConnection("127.0.0.1", port, timeout=timeout)
+
+
+def probe(port: int, endpoint: str, required_key: str | None = None, *,
+          read_body: bool = False, request: Request = Request(),
+          connection: HTTPConnection | None = None) -> str:
+    owns_connection = connection is None
+    if connection is None:
+        connection = _make_connection(port, request)
+    headers = {"Connection": "keep-alive" if request.keep_alive and not owns_connection else "close"}
     if request.authorization is not None:
         headers["Authorization"] = request.authorization
     method = "GET"
@@ -31,7 +58,9 @@ def probe(port, endpoint, required_key=None, *, read_body=False, request=Request
     try:
         connection.request(method, endpoint, body=request.body, headers=headers)
         response = connection.getresponse()
-        if response.status != 200:
+        if response.status not in request.expected_statuses:
+            if not owns_connection:
+                response.read(MAX_BODY)
             return f"http_{response.status}"
         if required_key is not None or read_body:
             limit = MAX_BODY if required_key is not None else MAX_WORK_BODY
@@ -40,38 +69,66 @@ def probe(port, endpoint, required_key=None, *, read_body=False, request=Request
                 return "body_too_large"
             if response.length:
                 return "truncated_body"
+        elif not owns_connection:
+            response.read(MAX_BODY)
         if required_key is not None:
             try:
                 data = json.loads(body, parse_constant=reject_constant)
             except (ValueError, RecursionError):
                 return "invalid_json"
-            if not isinstance(data, dict) or required_key not in data:
+            actual = _resolve_json_key(data, required_key)
+            if actual is _MISSING:
                 return "missing_key"
             if request.expected:
-                actual, expected = data[required_key], request.expected[0]
+                expected = request.expected[0]
                 if type(actual) is not type(expected) or actual != expected:
                     return "value_mismatch"
         return "ok"
     except (OSError, HTTPException):
+        if not owns_connection:
+            connection.close()
         return "transport_error"
     finally:
-        connection.close()
+        if owns_connection:
+            connection.close()
 
 
-def check(port, ready, work, samples, min_pct, key, max_p95_ms=None, *, request=Request()):
+def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
+          key: str | None, max_p95_ms: int | None = None, *,
+          request: Request = Request(), ready_retries: int = 0,
+          ready_retry_delay_ms: int = 250) -> dict:
     # Only the work route receives credentials or a body.
-    readiness = "skipped" if ready is None else probe(port, ready, request=Request(tls=request.tls, timeout_ms=request.timeout_ms))
+    if ready is None:
+        readiness = "skipped"
+    else:
+        ready_req = Request(tls=request.tls, timeout_ms=request.timeout_ms)
+        readiness = probe(port, ready, request=ready_req)
+        for _ in range(ready_retries):
+            if readiness == "ok":
+                break
+            time.sleep(ready_retry_delay_ms / 1000)
+            readiness = probe(port, ready, request=ready_req)
     results = Counter()
     failures = []
     durations = []
     if readiness in ("ok", "skipped"):
-        for index in range(1, samples + 1):
-            started = time.perf_counter_ns()
-            result = probe(port, work, key, read_body=True, request=request)
-            durations.append(time.perf_counter_ns() - started)
-            results[result] += 1
-            if result != "ok":
-                failures.append({"request": index, "outcome": result})
+        conn = _make_connection(port, request) if request.keep_alive else None
+        try:
+            for index in range(1, samples + 1):
+                started = time.perf_counter_ns()
+                if conn is not None:
+                    result = probe(port, work, key, read_body=True, request=request, connection=conn)
+                    if result == "transport_error":
+                        conn = _make_connection(port, request)
+                else:
+                    result = probe(port, work, key, read_body=True, request=request)
+                durations.append(time.perf_counter_ns() - started)
+                results[result] += 1
+                if result != "ok":
+                    failures.append({"request": index, "outcome": result})
+        finally:
+            if conn is not None:
+                conn.close()
     total = sum(results.values())
     # Nearest rank, using every work attempt including failures. Exclude readiness.
     p95_ns = sorted(durations)[(95 * total - 1) // 100] if total else None
@@ -148,11 +205,15 @@ def prometheus(report):
     return "\n".join(lines)
 
 
-def run_suite(args, parser):
-    allowed = {"config", "format", "junit", "https", "ca_file", "method", "interactive"}
-    if (any(v is not None for k, v in vars(args).items() if k not in allowed)
-            or args.method != "GET" or args.format == "prometheus"):
-        parser.error("--config supports GET, HTTPS, JUnit and text or JSON output")
+def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    allowed = {"config", "format", "junit", "html", "https", "ca_file", "method",
+               "interactive", "keep_alive", "ready_retries", "ready_retry_delay_ms"}
+    disallowed = any(
+        v is not None and v is not False and not (k == "ready_retries" and v == 0) and not (k == "ready_retry_delay_ms" and v == 250)
+        for k, v in vars(args).items() if k not in allowed
+    )
+    if disallowed or args.method != "GET" or args.format == "prometheus":
+        parser.error("--config supports GET, HTTPS, JUnit, HTML, keep-alive and text or JSON output")
     try:
         args.port, endpoints = load_policy(args.config)
         base = request_options(args)
@@ -160,9 +221,12 @@ def run_suite(args, parser):
         parser.error(str(exc))
     reports = []
     for endpoint in endpoints:
-        request = replace(base, timeout_ms=endpoint.timeout, expected=endpoint.expected)
+        request = replace(base, timeout_ms=endpoint.timeout, expected=endpoint.expected,
+                          expected_statuses=endpoint.expected_statuses, keep_alive=args.keep_alive)
         report = check(args.port, None, endpoint.route, endpoint.samples, endpoint.minimum,
                        endpoint.key, endpoint.budget, request=request)
+        if endpoint.name is not None:
+            report["name"] = endpoint.name
         report["explanation"] = explain(report)
         reports.append(report)
     passed = all(r["decision"] == "pass" for r in reports)
@@ -172,21 +236,29 @@ def run_suite(args, parser):
             write_junit(args.junit, reports)
         except OSError:
             parser.error("cannot create JUnit report")
+    if args.html:
+        try:
+            with open(args.html, "x", encoding="utf-8") as file:
+                file.write(html_suite_report(decision, reports))
+        except OSError as exc:
+            parser.error(f"cannot write report: {exc}")
     if args.format == "text" or (args.format is None and sys.stdout.isatty()):
         for i, report in enumerate(reports, 1):
-            print(f"Endpoint {i}\n{render(report)}")
+            label = f"Endpoint {i} ({report['name']})" if "name" in report else f"Endpoint {i}"
+            print(f"{label}\n{render(report)}")
         print("Overall", decision.upper())
     else:
         print(json.dumps({"decision": decision, "endpoints": reports}, sort_keys=True))
     return int(not passed)
 
 
-def main(argv=None):
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", metavar="YAML", help="check a list of local GET endpoints")
     parser.add_argument("--timeout-ms", type=int, help="socket timeout in milliseconds (default 2000)")
     parser.add_argument("--expect-json", help="exact JSON scalar for --require-key")
+    parser.add_argument("--expect-status", help="comma-separated expected HTTP status codes (default 200)")
     parser.add_argument("--junit", metavar="FILE", help="write a new JUnit XML report")
     mode.add_argument("--port", type=int, help="port on 127.0.0.1")
     mode.add_argument("--demo", choices=["healthy", "regression", "login", "drift"],
@@ -198,6 +270,12 @@ def main(argv=None):
     parser.add_argument("--route", type=path, help="sample one route without a readiness probe")
     parser.add_argument("--ready", type=path, help="readiness GET path (default /ready)")
     parser.add_argument("--work", type=path, help="work path (default /work)")
+    parser.add_argument("--ready-retries", type=int, default=0,
+                        help="retry failed readiness probes up to N times (0-30, default 0)")
+    parser.add_argument("--ready-retry-delay-ms", type=int, default=250,
+                        help="delay between readiness retries in milliseconds (50-5000, default 250)")
+    parser.add_argument("--keep-alive", action="store_true",
+                        help="reuse one TCP/TLS connection across sequential work samples")
     parser.add_argument("--https", action="store_true", help="verify HTTPS on 127.0.0.1")
     parser.add_argument("--ca-file", help="CA bundle for HTTPS, in PEM format")
     parser.add_argument("--auth-env", metavar="NAME", help="environment variable holding the Authorization header")
@@ -206,8 +284,35 @@ def main(argv=None):
     parser.add_argument("--samples", type=int, help="1 to 100 requests (default 20 GET or 1 POST)")
     parser.add_argument("--min-pct", type=int)
     parser.add_argument("--max-p95-ms", type=int, help="block if p95 work duration exceeds this many milliseconds")
-    parser.add_argument("--require-key", help="require a top-level JSON key on work responses")
+    parser.add_argument("--require-key", help="require a top-level or dot-path JSON key on work responses")
     parser.add_argument("--format", choices=["json", "text", "prometheus"])
+    return parser
+
+
+def _emit_single_output(args: argparse.Namespace, parser: argparse.ArgumentParser, report: dict) -> None:
+    if args.junit is not None:
+        try:
+            write_junit(args.junit, [report])
+        except OSError:
+            parser.error("cannot create JUnit report")
+    if args.html:
+        try:
+            with open(args.html, "x", encoding="utf-8") as file:
+                file.write(html_report(report))
+        except OSError as exc:
+            parser.error(f"cannot write report: {exc}")
+
+    fmt = args.format or ("text" if sys.stdout.isatty() else "json")
+    if fmt == "prometheus":
+        print(prometheus(report))
+    elif fmt == "text":
+        print(render(report))
+    else:
+        print(json.dumps(report, sort_keys=True))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.config is not None:
         return run_suite(args, parser)
@@ -228,6 +333,10 @@ def main(argv=None):
         parser.error("samples and min-pct must each be between 1 and 100")
     if args.max_p95_ms is not None and args.max_p95_ms <= 0:
         parser.error("max-p95-ms must be a positive integer")
+    if not 0 <= args.ready_retries <= 30:
+        parser.error("ready-retries must be between 0 and 30")
+    if not 50 <= args.ready_retry_delay_ms <= 5000:
+        parser.error("ready-retry-delay-ms must be between 50 and 5000")
     if args.ready == args.work or args.require_key == "":
         parser.error("choose different paths and a nonempty key if used")
     try:
@@ -235,7 +344,9 @@ def main(argv=None):
         if args.expect_json is not None and not args.require_key:
             parser.error("--expect-json requires --require-key")
         expected = assertion(args.expect_json) if args.expect_json is not None else ()
-        request = replace(request_options(args), timeout_ms=timeout, expected=expected)
+        expected_statuses = parse_status_codes(args.expect_status) if args.expect_status is not None else (200,)
+        request = replace(request_options(args), timeout_ms=timeout, expected=expected,
+                          expected_statuses=expected_statuses)
     except ValueError as exc:
         parser.error(str(exc))
     if args.interactive:
@@ -253,11 +364,12 @@ def main(argv=None):
     if args.demo == "login" and args.require_key is None:
         args.require_key = "products"
 
-    def measure(port):
+    def measure(port: int) -> dict:
         return check(port, args.ready, args.work, args.samples, args.min_pct, args.require_key,
-                     args.max_p95_ms, request=request)
+                     args.max_p95_ms, request=request, ready_retries=args.ready_retries,
+                     ready_retry_delay_ms=args.ready_retry_delay_ms)
 
-    def simulate(scenario):
+    def simulate(scenario: str) -> dict:
         service = LabService()
         service.activate(scenario)
         with serve(service) as base:
@@ -273,25 +385,7 @@ def main(argv=None):
     if baseline is not None:
         report = compare(baseline, report, args.max_drop_pp or 0)
     report["explanation"] = explain(report)
-    if args.junit is not None:
-        try:
-            write_junit(args.junit, [report])
-        except OSError:
-            parser.error("cannot create JUnit report")
-    if args.html:
-        try:
-            with open(args.html, "x", encoding="utf-8") as file:
-                file.write(html_report(report))
-        except OSError as exc:
-            parser.error(f"cannot write report: {exc}")
-
-    fmt = args.format or ("text" if sys.stdout.isatty() else "json")
-    if fmt == "prometheus":
-        print(prometheus(report))
-    elif fmt == "text":
-        print(render(report))
-    else:
-        print(json.dumps(report, sort_keys=True))
+    _emit_single_output(args, parser, report)
     return int(report["decision"] != "pass")
 
 

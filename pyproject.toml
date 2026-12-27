@@ -22,3 +22,14 @@ Issues = "https://github.com/ppsudipta/HTTP-Release-Gate/issues"
 
 [tool.setuptools]
 packages = ["http_release_gate"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.4", "mypy>=1.10"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true

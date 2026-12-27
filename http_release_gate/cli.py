@@ -8,7 +8,7 @@ import json
 import sys
 import time
 
-from .report import explain, html_report, html_suite_report, latency, percent
+from .report import explain, html_report, html_suite_report, latency, markdown_report, markdown_suite_report, percent
 from .lab import LabService, serve
 from .request import Request, parse_status_codes, path, reject_constant, request_options
 from .shape import diff_shapes, extract_shape, load_shape, save_shape
@@ -241,7 +241,7 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         for k, v in vars(args).items() if k not in allowed
     )
     if disallowed or args.ignore_field or args.method != "GET" or args.format == "prometheus":
-        parser.error("--config supports GET, HTTPS, JUnit, HTML, keep-alive and text or JSON output")
+        parser.error("--config supports GET, HTTPS, JUnit, HTML, keep-alive and text, JSON or markdown output")
     try:
         args.port, endpoints = load_policy(args.config)
         base = request_options(args)
@@ -270,7 +270,9 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 file.write(html_suite_report(decision, reports))
         except OSError as exc:
             parser.error(f"cannot write report: {exc}")
-    if args.format == "text" or (args.format is None and sys.stdout.isatty()):
+    if args.format == "markdown":
+        print(markdown_suite_report(decision, reports))
+    elif args.format == "text" or (args.format is None and sys.stdout.isatty()):
         for i, report in enumerate(reports, 1):
             label = f"Endpoint {i} ({report['name']})" if "name" in report else f"Endpoint {i}"
             print(f"{label}\n{render(report)}")
@@ -317,7 +319,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--check-shape", metavar="FILE", help="block if response removes fields or changes types")
     parser.add_argument("--ignore-field", action="append", default=[], metavar="PATH",
                         help="ignore a field path during --check-shape (repeatable)")
-    parser.add_argument("--format", choices=["json", "text", "prometheus"])
+    parser.add_argument("--format", choices=["json", "text", "prometheus", "markdown"])
     return parser
 
 
@@ -337,6 +339,8 @@ def _emit_single_output(args: argparse.Namespace, parser: argparse.ArgumentParse
     fmt = args.format or ("text" if sys.stdout.isatty() else "json")
     if fmt == "prometheus":
         print(prometheus(report))
+    elif fmt == "markdown":
+        print(markdown_report(report))
     elif fmt == "text":
         print(render(report))
     else:

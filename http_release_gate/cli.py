@@ -72,7 +72,6 @@ def _make_connection(port: int, request: Request) -> HTTPConnection:
 
 
 def probe(port: int, endpoint: str, required_key: str | None = None, *,
-          #read_body: bool = False, request: Request = Request(),
           read_body: bool = False, request: Request | None = None,
           connection: HTTPConnection | None = None,
           captured_shape: list[dict] | None = None,
@@ -186,7 +185,6 @@ def parallel_samples(port, work, key, request, samples, workers, *, invalid_leng
 
 def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
           key: str | None, max_p95_ms: int | None = None, *,
-          #request: Request = Request(), ready_retries: int = 0,
           request: Request | None = None, ready_retries: int = 0,
           ready_retry_delay_ms: int = 250, concurrency: int = 1,
           max_p99_ms: int | None = None, error_bps: int | None = None) -> dict:
@@ -203,7 +201,6 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
                 break
             time.sleep(ready_retry_delay_ms / 1000)
             readiness = probe(port, ready, request=ready_req)
-   # results = Counter()
     results: Counter[str] = Counter()
     failures = []
     durations = []
@@ -246,7 +243,6 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     total = sum(results.values())
     # Nearest rank, using every work attempt including failures. Exclude readiness.
     p95_ns = sorted(durations)[(95 * total - 1) // 100] if total else None
-    #slow = max_p95_ms is not None and total > 0 and p95_ns > max_p95_ms * 1_000_000
     slow = (
         max_p95_ms is not None
         and p95_ns is not None
@@ -261,7 +257,6 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
         over_budget = 10000 * (total - results["ok"]) > error_bps * total
         minimum_pct = (10000 - error_bps) / 100
     passed = total > 0 and not (over_budget or slow or tail_slow)
-    #report = {"decision": "pass" if passed else "block", "port": port, "ready": readiness,
     report: dict[str, object] = {
         "decision": "pass" if passed else "block",
         "port": port,

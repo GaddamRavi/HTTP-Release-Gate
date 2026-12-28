@@ -240,3 +240,97 @@ class StableTests(unittest.TestCase):
                 raw = self.invoke(*start, *options, "--format", "json-v1", code=code)
             validate(json.loads(raw))
             self.assertNotIn("secret", raw)
+
+    @patch("http_release_gate.cli.probe")
+    def test_logical_check_id_validation_and_comparison(self, probe):
+        base = json.loads((REPORTS / "pass.json").read_text())
+        blocked = json.loads((REPORTS / "block.json").read_text())
+        legacy_base = dict(base)
+        legacy_base.pop("check_id")
+        legacy_new = copy.deepcopy(legacy_base)
+        legacy_new["checks"][0]["p95_ms"] = 110
+
+        left = self.folder / "left.json"
+        right = self.folder / "right.json"
+
+        # Two legacy reports without check_id remain comparable.
+        left.write_text(json.dumps(legacy_base))
+        right.write_text(json.dumps(legacy_new))
+        self.assertEqual(json.loads(self.invoke("compare", left, right, "--format", "json"))["decision"], "pass")
+
+        # Matching IDs: blocked candidate still blocks (and warns under --report-only).
+        left.write_text(json.dumps(base))
+        right.write_text(json.dumps(blocked))
+        self.invoke("compare", left, right, "--max-drop-pp", 100, code=1)
+        self.assertIn("WOULD BLOCK", self.invoke("compare", left, right, "--report-only"))
+
+        # Unequal IDs and one-sided IDs exit 2 before settings/threshold evaluation, even with --report-only.
+        other = copy.deepcopy(base)
+        other["check_id"] = "checkout-pay"
+        other["settings"]["timeout_ms"] = 3000
+        for first, second in [
+            (base, other),
+            (other, base),
+            (base, legacy_base),
+            (legacy_base, base),
+        ]:
+            with self.subTest(first=first.get("check_id"), second=second.get("check_id")):
+                left.write_text(json.dumps(first))
+                right.write_text(json.dumps(second))
+                msg = self.invoke("compare", left, right, "--report-only", code=2)
+                self.assertIn("check_id", msg)
+                self.assertNotIn("checkout-pay", msg)
+
+        # Invalid identifiers rejected in CLI without echoing raw value and rejected in saved reports.
+        invalid_ids = [
+            "",
+            " ",
+            ".leading",
+            "-leading",
+            "_leading",
+            "a" * 65,
+            "has space",
+            "https://example.invalid/secret",
+            "a/b",
+            "a:b",
+            "a?secret=1",
+            "a\nb",
+            "a\n",
+            "café",
+        ]
+        for bad_id in invalid_ids:
+            with self.subTest(bad_id=bad_id):
+                msg = self.invoke("--port", 8000, "--check-id", bad_id, code=2)
+                self.assertIn("check-id", msg)
+                if len(bad_id) > 3 and bad_id.strip():
+                    self.assertNotIn(bad_id, msg)
+                bad_report = dict(base, check_id=bad_id)
+                right.write_text(json.dumps(bad_report))
+                self.invoke("compare", left, right, "--report-only", code=2)
+
+        for non_str in (None, 123, True, ["catalog-list"]):
+            with self.subTest(non_str=non_str):
+                right.write_text(json.dumps(dict(base, check_id=non_str)))
+                self.invoke("compare", left, right, "--report-only", code=2)
+
+        # Disallow --check-id on suites and live comparisons before traffic.
+        self.config.write_text("port: 8000\nendpoints: [{route: /work}]\n")
+        for args in [
+            ("--config", self.config, "--check-id", "catalog-list"),
+            ("--port", 8000, "--baseline-port", 8001, "--check-id", "catalog-list"),
+            ("--demo", "drift", "--check-id", "catalog-list"),
+            ("--interactive", "--check-id", "catalog-list"),
+        ]:
+            with self.subTest(args=args):
+                self.invoke(*args, code=2)
+        probe.assert_not_called()
+
+        # Valid bounded IDs (including 1-char and 64-char) are emitted on single json-v1 reports only.
+        for valid_id in ("a", "catalog-list_1.2", "A" * 64):
+            with self.subTest(valid_id=valid_id), patch("http_release_gate.cli.probe", return_value="ok"):
+                raw = json.loads(self.invoke("--port", 8000, "--check-id", valid_id, "--format", "json-v1"))
+                self.assertEqual(raw["check_id"], valid_id)
+        with patch("http_release_gate.cli.probe", return_value="ok"):
+            unlabeled = json.loads(self.invoke("--port", 8000, "--format", "json-v1"))
+            self.assertNotIn("check_id", unlabeled)
+

@@ -23,6 +23,9 @@ inputs:
   json-report:
     description: Create a new json-v1 summary file from the same measurements
     default: ''
+  check-id:
+    description: Optional bounded non-sensitive label for single-check json-v1 reports
+    default: ''
   timeout-ms:
     description: Socket timeout in milliseconds (1 to 60000)
     default: ''
@@ -161,6 +164,7 @@ runs:
         CHECK_JUNIT: ${{ inputs.junit }}
         CHECK_HTML: ${{ inputs.html }}
         CHECK_JSON_REPORT: ${{ inputs.json-report }}
+        CHECK_CHECK_ID: ${{ inputs.check-id }}
         CHECK_TIMEOUT: ${{ inputs.timeout-ms }}
         CHECK_EXPECT: ${{ inputs.expect-json }}
         CHECK_EXPECT_TYPE: ${{ inputs.expect-type }}

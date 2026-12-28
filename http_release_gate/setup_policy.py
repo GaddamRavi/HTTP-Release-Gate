@@ -39,7 +39,9 @@ jobs:
 """
 
 
-def import_routes(filename):
+def import_routes(filename, include_tag=None):
+    if include_tag is not None and not include_tag.strip():
+        raise ValueError("include-tag must not be empty")
     spec = read_yaml(filename, limit=2**20, openapi=True)
     if (not isinstance(spec, dict) or not re.fullmatch(r"3\.\d+\.\d+[-+\w.]*", str(spec.get("openapi")))
             or not isinstance(spec.get("paths"), dict)):
@@ -55,6 +57,11 @@ def import_routes(filename):
                 or get.get("security", spec.get("security", [])) != []):
             skipped += 1
             continue
+        if include_tag is not None:
+            tags = get.get("tags")
+            if not isinstance(tags, list) or include_tag not in tags:
+                skipped += 1
+                continue
         responses = get.get("responses")
         codes = sorted(int(k) for k in responses if re.fullmatch("2[0-9]{2}", k)) if isinstance(responses, dict) else []
         if not 1 <= len(codes) <= 10:
@@ -83,6 +90,7 @@ def generate(argv):
     parser.add_argument("--require-key")
     parser.add_argument("--max-p95-ms", type=int)
     parser.add_argument("--from-openapi", metavar="FILE")
+    parser.add_argument("--include-tag", metavar="TAG", help="import GET operations with this exact tag")
     parser.add_argument("--output", default="gate.yml")
     parser.add_argument("--github-actions", action="store_true", help="also create a workflow for gate.yml")
     args = parser.parse_args(argv)
@@ -99,6 +107,8 @@ def generate(argv):
             parser.error("expected a complete setup with integer port and latency")
     if args.github_actions and args.output != "gate.yml":
         parser.error("--github-actions uses gate.yml in the current directory")
+    if args.include_tag is not None and args.from_openapi is None:
+        parser.error("--include-tag requires --from-openapi")
     if args.from_openapi is not None and any(x is not None for x in (args.route, args.ready, args.require_key)):
         parser.error("choose --from-openapi or explicit route settings")
     try:
@@ -107,7 +117,7 @@ def generate(argv):
         parser.error("install PyYAML to create policies")
     try:
         if args.from_openapi is not None:
-            rows = import_routes(args.from_openapi)
+            rows = import_routes(args.from_openapi, include_tag=args.include_tag)
         else:
             rows = [{"route": args.route if args.route is not None else "/products", "expect-status": 200}]
             if args.require_key is not None:

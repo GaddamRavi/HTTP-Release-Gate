@@ -1,0 +1,19 @@
+services:
+  api:
+    image: python:3.15-slim
+    network_mode: none
+    volumes:
+      - ../../tools/ci_service.py:/fixture.py:ro
+    command: ["python", "-B", "/fixture.py"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:18887/ready',timeout=1).close()"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  gate:
+    build:
+      context: ../..
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy

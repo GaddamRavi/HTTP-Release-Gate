@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import re
 from dataclasses import replace
+from .artifacts import compare_files, versioned
 from .suite import assertion, integer, load_policy, write_junit
 from collections import Counter, deque
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
@@ -13,7 +14,7 @@ import time
 from .report import (decision_label, explain, html_report, html_suite_report, latency,
                      markdown_report, markdown_suite_report, percent)
 from .lab import LabService, serve
-from .request import Request, item_bound, parse_status_codes, path, reject_constant, request_options
+from .request import Request, header_checks, item_bound, parse_status_codes, path, reject_constant, request_options
 from .shape import diff_shapes, extract_shape, load_shape, save_shape
 
 MAX_BODY = 65536
@@ -68,6 +69,18 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
             if not owns_connection:
                 response.read(MAX_BODY)
             return f"http_{response.status}"
+        if request.content_type or request.required_header:
+            mismatch = None
+            if request.content_type:
+                media = response.headers.get_all("Content-Type", [])
+                if len(media) != 1 or media[0].split(";", 1)[0].strip().lower() != request.content_type:
+                    mismatch = "content_type_mismatch"
+            if request.required_header and request.required_header not in response.headers:
+                mismatch = "missing_header"
+            if mismatch:
+                if not owns_connection:
+                    connection.close()
+                return mismatch
         if needs_json or read_body:
             limit = MAX_BODY if needs_json else MAX_WORK_BODY
             body = response.read(limit + 1)
@@ -236,9 +249,16 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     return report
 
 
-def compare(baseline, candidate, max_drop_pp):
+def compare(baseline, candidate, max_drop_pp, max_p95_increase_ms=None):
     """Compare equal sample sizes with integer arithmetic, before rounding for display."""
     report = {**candidate, "baseline": baseline, "drop_pp": None, "max_drop_pp": max_drop_pp}
+    if max_p95_increase_ms is not None:
+        report.update(max_p95_increase_ms=max_p95_increase_ms, p95_delta_ms=None)
+        if baseline["p95_ms"] is not None and candidate["p95_ms"] is not None:
+            delta_ns = round(candidate["p95_ms"] * 1_000_000) - round(baseline["p95_ms"] * 1_000_000)
+            report["p95_delta_ms"] = delta_ns / 1_000_000
+            if candidate["decision"] == "pass" and delta_ns > max_p95_increase_ms * 1_000_000:
+                report.update(decision="block", reason="p95_increase")
     if baseline["decision"] != "pass":
         report.update(decision="block", reason="baseline")
     elif candidate["samples"]:
@@ -260,6 +280,9 @@ def render(report):
               if "baseline" in report else "")
     errors = "skipped" if pct is None else f"{report['error_pct']:g}%"
     extra = ""
+    if "p95_delta_ms" in report:
+        value = "skipped" if report["p95_delta_ms"] is None else f"{report['p95_delta_ms']:+} ms"
+        extra += f"p95 change  {value} (allowed +{report['max_p95_increase_ms']} ms)\n"
     if "concurrency" in report:
         extra += f"Workers     {report['concurrency']}\n"
     if "p99_ms" in report:
@@ -335,6 +358,7 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     for endpoint in endpoints:
         request = replace(base, timeout_ms=endpoint.timeout, expected=endpoint.expected,
                           expected_statuses=endpoint.expected_statuses, keep_alive=args.keep_alive,
+                          content_type=endpoint.content_type, required_header=endpoint.required_header,
                           min_items=endpoint.min_items, max_items=endpoint.max_items)
         report = check(args.port, None, endpoint.route, endpoint.samples, endpoint.minimum,
                        endpoint.key, endpoint.budget, request=request)
@@ -368,16 +392,22 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             print(f"{label}\n{render(report)}")
         print("Overall", decision_label(suite))
     else:
-        print(json.dumps(suite, sort_keys=True))
+        print(json.dumps(versioned(suite, args) if args.format == "json-v1" else suite, sort_keys=True))
     return gate_exit(decision, args.report_only)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+                                     epilog="Use init to generate YAML, --validate-config FILE to validate "
+                                            "offline, or compare BASELINE CANDIDATE for saved reports.")
+    parser.add_argument("--version", action="version", version="http-release-gate 1.0.0")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", metavar="YAML", help="check a list of local GET endpoints")
     parser.add_argument("--timeout-ms", type=int, help="socket timeout in milliseconds (default 2000)")
     parser.add_argument("--expect-json", help="exact JSON scalar for --require-key")
+    parser.add_argument("--expect-content-type", help="required media type without parameters")
+    parser.add_argument("--require-header", help="require one response header by name")
+    parser.add_argument("--max-p95-increase-ms", type=int, help="allowed p95 increase over the baseline")
     parser.add_argument("--expect-status", help="comma-separated expected HTTP status codes (default 200)")
     parser.add_argument("--junit", metavar="FILE", help="write a new JUnit XML report")
     parser.add_argument("--report-only", action="store_true",
@@ -417,7 +447,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--check-shape", metavar="FILE", help="block if response removes fields or changes types")
     parser.add_argument("--ignore-field", action="append", default=[], metavar="PATH",
                         help="ignore a field path during --check-shape (repeatable)")
-    parser.add_argument("--format", choices=["json", "text", "prometheus", "markdown"])
+    parser.add_argument("--format", choices=["json", "json-v1", "text", "prometheus", "markdown"])
     return parser
 
 
@@ -442,10 +472,19 @@ def _emit_single_output(args: argparse.Namespace, parser: argparse.ArgumentParse
     elif fmt == "text":
         print(render(report))
     else:
-        print(json.dumps(report, sort_keys=True))
+        print(json.dumps(versioned(report, args) if fmt == "json-v1" else report, sort_keys=True))
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["compare"]:
+        return compare_files(argv[1:])
+    if argv[:1] == ["init"]:
+        from .setup_policy import generate
+        return generate(argv[1:])
+    if any(arg.split("=", 1)[0] == "--validate-config" for arg in argv):
+        from .setup_policy import validate
+        return validate(argv)
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.config is not None:
@@ -503,6 +542,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.min_items is not None and args.max_items is not None and args.min_items > args.max_items:
             parser.error("--min-items cannot be greater than --max-items")
         expected = assertion(args.expect_json) if args.expect_json is not None else ()
+        media, header = header_checks(args.expect_content_type, args.require_header)
         expected_statuses = parse_status_codes(args.expect_status) if args.expect_status is not None else (200,)
         if args.save_shape and args.check_shape:
             parser.error("use either --save-shape or --check-shape, not both")
@@ -510,6 +550,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--ignore-field requires --check-shape")
         expected_shape = load_shape(args.check_shape) if args.check_shape else None
         request = replace(request_options(args), timeout_ms=timeout, expected=expected,
+                          content_type=media, required_header=header,
                           expected_statuses=expected_statuses, shape=expected_shape,
                           ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape),
                           min_items=args.min_items, max_items=args.max_items)
@@ -524,6 +565,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.baseline_port is not None and (
             args.demo or not 1 <= args.baseline_port <= 65535 or args.port == args.baseline_port):
         parser.error("choose a different baseline port (1-65535) with --port")
+    if args.max_p95_increase_ms is not None and (
+            args.max_p95_increase_ms < 0 or not (args.baseline_port or args.demo == "drift")):
+        parser.error("--max-p95-increase-ms needs a comparison and a nonnegative limit")
     if args.max_drop_pp is not None and (
             not 0 <= args.max_drop_pp <= 100 or (not args.baseline_port and args.demo != "drift")):
         parser.error("--max-drop-pp requires a comparison and must be 0-100")
@@ -550,7 +594,7 @@ def main(argv: list[str] | None = None) -> int:
         baseline = measure(args.baseline_port) if args.baseline_port else None
         report = measure(args.port)
     if baseline is not None:
-        report = compare(baseline, report, args.max_drop_pp or 0)
+        report = compare(baseline, report, args.max_drop_pp or 0, args.max_p95_increase_ms)
     captured = report.pop("captured_shape", None)
     if args.save_shape:
         if captured is None:

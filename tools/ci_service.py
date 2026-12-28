@@ -19,6 +19,8 @@ class Products(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         self.send_response(200)
+        media = "text/html" if path == "/login" else "text/plain" if path == "/ready" else "application/json"
+        self.send_header("Content-Type", media + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if path == "/slow":

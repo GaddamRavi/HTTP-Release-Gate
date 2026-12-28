@@ -1,0 +1,26 @@
+{
+  "checks": [
+    {
+      "decision": "pass",
+      "max_p95_ms": null,
+      "max_p99_ms": null,
+      "minimum_pct": 95,
+      "p95_ms": 100,
+      "p99_ms": null,
+      "samples": 20,
+      "success_pct": 100.0,
+      "successes": 20
+    }
+  ],
+  "decision": "pass",
+  "enforced": true,
+  "kind": "single",
+  "schema_version": 1,
+  "settings": {
+    "https": false,
+    "keep_alive": false,
+    "method": "GET",
+    "timeout_ms": 2000,
+    "workers": 1
+  }
+}

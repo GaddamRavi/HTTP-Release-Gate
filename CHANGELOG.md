@@ -2,7 +2,12 @@
 
 Notable changes to HTTP Release Gate.
 
-## 0.8.0 (unreleased)
+## [1.0.0] - 2026-12-28
+
+- Generate a policy from prompts, explicit options or a local OpenAPI 3.x file. Check the policy offline with `--validate-config`.
+- Verify response media types and header presence. Limit p95 increases when comparing live builds.
+- Export versioned JSON summaries and compare saved measurements offline. Existing JSON consumers can keep using `--format json`.
+- Run both passing and blocked checks in the Docker Compose example.
 
 - Try a policy with `--report-only` or the Action's `enforce: 'false'`. A block warns and exits 0. Invalid settings and report errors still fail.
 - Check JSON array lengths with `min-items` and `max-items` in the CLI, YAML and Action. Thanks to @Djekia for [#86](https://github.com/ppsudipta/HTTP-Release-Gate/pull/86).
@@ -71,6 +76,7 @@ Notable changes to HTTP Release Gate.
 ### Added
 - First release: architecture, decision records and dependency checks.
 
+[1.0.0]: https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v1.0.0
 [0.7.1]: https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v0.7.1
 [0.7.0]: https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v0.7.0
 [0.6.0]: https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v0.6.0

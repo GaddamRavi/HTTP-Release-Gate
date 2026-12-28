@@ -191,6 +191,22 @@ class ShapeTests(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertIn("[].a  missing", json.loads(out)["drift"])
 
+    def test_non_object_shape_nodes_report_path_and_exit_2(self):
+        cases = [
+            ([], "<root>"),
+            ({"type": "object", "fields": {"price": None}}, "price"),
+            ({"type": "array", "items": 42}, "[]"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            shape_file = Path(tmp) / "bad.json"
+            for shape, path in cases:
+                with self.subTest(path=path):
+                    shape_file.write_text(json.dumps(shape), encoding="utf-8")
+                    code, _, err = self.invoke("--port", str(self.port), "--check-shape", str(shape_file))
+                    self.assertEqual(code, 2, err)
+                    self.assertIn(f"invalid shape at {path}: expected object", err)
+                    self.assertNotIn("Traceback", err)
+
     def test_malformed_nested_shape_file_exits_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             for bad in [

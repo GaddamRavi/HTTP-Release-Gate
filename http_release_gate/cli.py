@@ -1,7 +1,6 @@
 """Check a local HTTP service before promoting a build. Python 3.10+."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import re
 from dataclasses import replace
 from .artifacts import check_id, compare_files, versioned, write_versioned
 from .suite import assertion, integer, load_policy, write_junit
@@ -14,7 +13,7 @@ import time
 from .report import (decision_label, explain, html_report, html_suite_report, latency,
                      markdown_report, markdown_suite_report, percent)
 from .lab import LabService, serve
-from .request import (Request, header_checks, item_bound, parse_status_codes, path,
+from .request import (Request, header_checks, item_bound, parse_error_budget, parse_status_codes, path,
                       reject_constant, request_options, validate_field_type)
 from .shape import FIELD_TYPES, diff_shapes, extract_shape, load_shape, matches_field_type, save_shape
 
@@ -136,13 +135,10 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
 
 def error_budget(value: str) -> int:
     """Parse percentage points to integer basis points without float rounding."""
-    if not re.fullmatch(r"[0-9]{1,3}(?:[.][0-9]{1,2})?", value):
-        raise argparse.ArgumentTypeError("use a percentage with at most two decimal places")
-    whole, _, fraction = value.partition(".")
-    points = int(whole) * 100 + int(fraction.ljust(2, "0"))
-    if points >= 10000:
-        raise argparse.ArgumentTypeError("error limit must be less than 100%")
-    return points
+    try:
+        return parse_error_budget(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def parallel_samples(port, work, key, request, samples, workers, *, invalid_lengths=None):
@@ -365,7 +361,8 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                           min_items=endpoint.min_items, max_items=endpoint.max_items,
                           expected_type=endpoint.expected_type)
         report = check(args.port, None, endpoint.route, endpoint.samples, endpoint.minimum,
-                       endpoint.key, endpoint.budget, request=request)
+                       endpoint.key, endpoint.budget, request=request,
+                       max_p99_ms=endpoint.max_p99_ms, error_bps=endpoint.max_error_bps)
         if endpoint.name is not None:
             report["name"] = endpoint.name
         if args.report_only:

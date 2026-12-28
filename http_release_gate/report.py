@@ -105,21 +105,65 @@ def explain(report):
 
 def card(name, sample):
     failed = {item["request"]: item["outcome"] for item in sample["failures"]}
+    limit = sample["max_p95_ms"]
     cells = []
+    rows = []
     for index in range(1, sample["samples"] + 1):
         label = escape(failed.get(index, "ok"))
         elapsed = sample["durations_ms"][index - 1]
-        over = sample["max_p95_ms"] is not None and elapsed > sample["max_p95_ms"]
+        over = limit is not None and elapsed > limit
         classes = " ".join(c for c, flag in [("bad", index in failed), ("slow", over)] if flag)
         cells.append(f'<li class="{classes}" title="Request {index} · {label} · {elapsed:.3f} ms">{index}</li>')
+        if limit is None:
+            over_text = "No limit"
+        elif over:
+            over_text = "Yes"
+        else:
+            over_text = "No"
+        row_class = " ".join(c for c, flag in [("bad-row", index in failed), ("slow-row", over)] if flag)
+        cls_attr = f' class="{row_class}"' if row_class else ""
+        rows.append(
+            f"<tr{cls_attr}><td>{index}</td><td>{elapsed:.3f}</td>"
+            f"<td>{label}</td><td>{over_text}</td></tr>"
+        )
     details = " · ".join(f"#{index} {escape(reason)}" for index, reason in failed.items())
     good = sample["outcomes"].get("ok", 0)
     count = f"{good}/{sample['samples']} successful" if cells else "Sampling skipped"
     errors = f" · {sample['error_pct']:g}% errors" if cells else ""
+    if not rows:
+        timings = (
+            '<details class="timings"><summary>Request timings (skipped)</summary>'
+            '<p class="timing-note">Work requests were skipped; no request timings were recorded.</p>'
+            "</details>"
+        )
+    else:
+        if limit is None:
+            gate_note = "Overall p95 gate: no limit configured."
+        elif sample.get("latency_exceeded"):
+            gate_note = (
+                f"Overall p95 gate: exceeded ({latency(sample)}). "
+                "An individual slow request is distinct from failing the overall p95 gate."
+            )
+        elif sample.get("p95_ms") is None:
+            gate_note = "Overall p95 gate: skipped."
+        else:
+            gate_note = (
+                f"Overall p95 gate: within limit ({latency(sample)}). "
+                "An individual slow request does not fail the overall p95 gate on its own."
+            )
+        noun = "request" if len(rows) == 1 else "requests"
+        timings = (
+            f'<details class="timings"><summary>Request timings ({len(rows)} {noun})</summary>'
+            f'<p class="timing-note">{escape(gate_note)}</p>'
+            '<div class="table-wrap"><table><thead><tr>'
+            '<th scope="col">Request</th><th scope="col">Elapsed (ms)</th>'
+            '<th scope="col">Outcome</th><th scope="col">Over p95 limit?</th>'
+            f'</tr></thead><tbody>{"".join(rows)}</tbody></table></div></details>'
+        )
     return (f'<section><h2>{name} <strong>{percent(sample)}</strong></h2>'
             f'<p>Readiness <b>{escape(sample["ready"])}</b> · {count}{errors}<br>'
             f'Work p95 <b>{latency(sample)}</b></p>'
-            f'<ol>{"".join(cells)}</ol><div class="errors">{details}</div></section>')
+            f'<ol>{"".join(cells)}</ol>{timings}<div class="errors">{details}</div></section>')
 
 
 def _render_html_shell(decision: str, label: str, summary: str, cards: str, footer: str) -> str:
@@ -138,6 +182,14 @@ ol{{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;list-style:none;pa
 li{{background:#174a46;color:#99f3de;font:600 14px/2.6 monospace;text-align:center;border-radius:5px}}
 .slow{{box-shadow:inset 0 -4px #ffce70;background:#524328;color:#ffe2aa}}
 .bad{{background:#75332e;color:#ffe1d7;text-decoration:underline}}.errors{{color:#ffb49d;font:15px/1.6 monospace}}
+.timings{{margin-top:14px;border-top:1px solid #32485c;padding-top:10px}}
+.timings summary{{cursor:pointer;color:#c9d8e8;font:600 14px/1.5 monospace;border-radius:4px;padding:2px 4px}}
+.timings summary:focus-visible{{outline:2px solid #70ecc2;outline-offset:2px}}
+.timing-note{{margin:8px 0 10px;font-size:13px;color:#a4b9ce}}
+.table-wrap{{overflow-x:auto}}
+table{{width:100%;border-collapse:collapse;font:13px/1.5 monospace;font-variant-numeric:tabular-nums}}
+th,td{{padding:6px 8px;border-bottom:1px solid #263a4d;text-align:left}}
+th{{color:#a4b9ce;font-weight:600}}.slow-row td{{color:#ffe2aa}}.bad-row td{{color:#ffb49d}}
 .errors:not(:empty){{margin-top:12px}}@media(max-width:550px){{ol{{grid-template-columns:repeat(5,1fr)}}}}
 </style><main><header>HTTP Release Gate &nbsp; / &nbsp; {label}</header>
 <h1>{decision}</h1><p>{escape(summary)}</p>{cards}

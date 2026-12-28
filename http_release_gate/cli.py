@@ -14,8 +14,9 @@ import time
 from .report import (decision_label, explain, html_report, html_suite_report, latency,
                      markdown_report, markdown_suite_report, percent)
 from .lab import LabService, serve
-from .request import Request, header_checks, item_bound, parse_status_codes, path, reject_constant, request_options
-from .shape import diff_shapes, extract_shape, load_shape, save_shape
+from .request import (Request, header_checks, item_bound, parse_status_codes, path,
+                      reject_constant, request_options, validate_field_type)
+from .shape import FIELD_TYPES, diff_shapes, extract_shape, load_shape, matches_field_type, save_shape
 
 MAX_BODY = 65536
 MAX_WORK_BODY = 1024 * 1024
@@ -99,6 +100,8 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
                 actual = _resolve_json_key(data, required_key)
                 if actual is _MISSING:
                     return "missing_key"
+                if request.expected_type is not None and not matches_field_type(actual, request.expected_type):
+                    return "type_mismatch"
                 if request.expected:
                     expected = request.expected[0]
                     if type(actual) is not type(expected) or actual != expected:
@@ -359,7 +362,8 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         request = replace(base, timeout_ms=endpoint.timeout, expected=endpoint.expected,
                           expected_statuses=endpoint.expected_statuses, keep_alive=args.keep_alive,
                           content_type=endpoint.content_type, required_header=endpoint.required_header,
-                          min_items=endpoint.min_items, max_items=endpoint.max_items)
+                          min_items=endpoint.min_items, max_items=endpoint.max_items,
+                          expected_type=endpoint.expected_type)
         report = check(args.port, None, endpoint.route, endpoint.samples, endpoint.minimum,
                        endpoint.key, endpoint.budget, request=request)
         if endpoint.name is not None:
@@ -405,6 +409,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", metavar="YAML", help="check a list of local GET endpoints")
     parser.add_argument("--timeout-ms", type=int, help="socket timeout in milliseconds (default 2000)")
+    parser.add_argument("--expect-type", choices=FIELD_TYPES, help="required JSON type for --require-key")
     parser.add_argument("--expect-json", help="exact JSON scalar for --require-key")
     parser.add_argument("--expect-content-type", help="required media type without parameters")
     parser.add_argument("--require-header", help="require one response header by name")
@@ -553,6 +558,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.min_items is not None and args.max_items is not None and args.min_items > args.max_items:
             parser.error("--min-items cannot be greater than --max-items")
         expected = assertion(args.expect_json) if args.expect_json is not None else ()
+        if args.expect_type is not None:
+            validate_field_type(args.expect_type, args.require_key, expected, args.min_items, args.max_items)
         media, header = header_checks(args.expect_content_type, args.require_header)
         expected_statuses = parse_status_codes(args.expect_status) if args.expect_status is not None else (200,)
         if args.save_shape and args.check_shape:
@@ -564,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
                           content_type=media, required_header=header,
                           expected_statuses=expected_statuses, shape=expected_shape,
                           ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape),
-                          min_items=args.min_items, max_items=args.max_items)
+                          min_items=args.min_items, max_items=args.max_items, expected_type=args.expect_type)
     except ValueError as exc:
         parser.error(str(exc))
     if args.interactive:

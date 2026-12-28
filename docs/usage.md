@@ -45,6 +45,7 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For the inputs
 | `route` | Off | Sample just this path. The report shows readiness as skipped. |
 | `ready`, `work` | `/ready`, `/work` | Without `route`, check readiness once before sampling a different path. |
 | `require-key` | Off | Require this top-level or dot-separated nested key in a JSON object. |
+| `expect-type` | Off | Require the selected field to have the given JSON type, regardless of its value. |
 | `min-items`, `max-items` | Off | Require the `require-key` JSON array to have at least / at most N items (whole numbers, 0 or more). |
 | `expect-content-type` | Off | Match the media type case-insensitively, ignoring parameters such as charset. |
 | `require-header` | Off | Require one response header name, case-insensitively. Values are never reported. |
@@ -285,6 +286,20 @@ http-release-gate --port 18887 --route /version --require-key version \
 ```
 
 Use a JSON scalar after `--expect-json`. The value and type must match. A missing key returns `missing_key`, and a different value returns `value_mismatch`. In YAML put the JSON literal inside a string, such as `'true'`, `'null'`, `'2'` or `'"ready"'`. Use only non-sensitive test assertions. A bare NaN or infinity in a checked JSON response is invalid.
+
+When a value changes between requests, check its type instead of its exact value:
+
+```sh
+http-release-gate --port 8001 --route /order --require-key order.id --expect-type integer
+```
+
+For a local fixture returning `{"order":{"id":42}}`, this passes. Returning `{"order":{"id":"42"}}` instead blocks with `type_mismatch`; an absent field reports `missing_key`. Neither outcome reports the value. The same `require-key` and `expect-type` keys work on a YAML endpoint or as Action inputs. Quote the type name `'null'` in YAML.
+
+- `string` includes numeric strings; `boolean` accepts only true or false; `null` means a present JSON null.
+- `integer` accepts JSON integer literals such as `0` or `-4`; `number` accepts integers and floating-point numbers. Neither accepts booleans.
+- `object` and `array` accept their respective containers, even when empty.
+
+You can combine a matching scalar type with `expect-json`, or `array` with item bounds. Incompatible combinations are configuration errors before any request.
 
 To catch a list that suddenly comes back empty (or far too large), add `--min-items` and/or `--max-items` with `--require-key` pointing at the array:
 

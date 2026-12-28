@@ -13,6 +13,7 @@ _HINTS = {
     "content_type_mismatch": "Unexpected or missing Content-Type. Check response serialization.",
     "missing_header": "Required response header missing. Check application and proxy configuration.",
     "missing_key": "Required JSON key missing. Check the response structure and key path.",
+    "type_mismatch": "A JSON field has the wrong type. Check the API contract.",
     "value_mismatch": "Unexpected JSON value or type. Check the API contract and test data.",
     "not_an_array": "Expected a JSON array. Check the field type.",
     "truncated_body": "Incomplete response. Check the server and Content-Length.",

@@ -5,7 +5,7 @@ import json
 import math
 from xml.etree import ElementTree as ET
 
-from .request import header_checks, item_bound, path, reject_constant
+from .request import header_checks, item_bound, path, reject_constant, validate_field_type
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class Endpoint:
     max_items: int | None = None
     content_type: str | None = None
     required_header: str | None = None
+    expected_type: str | None = None
 
 
 def assertion(value):
@@ -92,7 +93,7 @@ def parse_policy(cfg):
 
 
 _FIELDS = {"name", "route", "samples", "min-pct", "max-p95-ms", "timeout-ms",
-          "require-key", "expect-json", "expect-status", "min-items", "max-items",
+          "require-key", "expect-json", "expect-type", "expect-status", "min-items", "max-items",
           "expect-content-type", "require-header"}
 
 
@@ -127,6 +128,9 @@ def parse_endpoint(row, timeout):
         raise ValueError("expect-json checks a scalar and cannot be combined with array bounds")
     if min_items is not None and max_items is not None and min_items > max_items:
         raise ValueError("min-items cannot be greater than max-items")
+    expected_type = row.get("expect-type")
+    if "expect-type" in row:
+        validate_field_type(expected_type, key, expected, min_items, max_items)
     expected_statuses = (200,)
     if "expect-status" in row:
         raw_status = row["expect-status"]
@@ -145,7 +149,7 @@ def parse_endpoint(row, timeout):
     return Endpoint(route, integer(row.get("samples", 20), "samples", 100),
                     integer(row.get("min-pct", 95), "min-pct", 100), budget,
                     integer(row.get("timeout-ms", timeout), "timeout-ms", 60000),
-                    key, expected, expected_statuses, name, min_items, max_items, media, header)
+                    key, expected, expected_statuses, name, min_items, max_items, media, header, expected_type)
 
 
 def write_junit(filename, reports):

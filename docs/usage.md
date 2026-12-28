@@ -174,20 +174,21 @@ Set `--max-p95-increase-ms 50` alongside `--baseline-port` to catch regressions 
 Save a single check from each build. Use the same endpoint, configuration and test environment for both.
 
 ```sh
-http-release-gate --port 8000 --route /products --format json-v1 > baseline.json
-http-release-gate --port 8001 --route /products --format json-v1 > candidate.json
+http-release-gate --port 8000 --route /products --check-id catalog-list --format json-v1 > baseline.json
+http-release-gate --port 8001 --route /products --check-id catalog-list --format json-v1 > candidate.json
 http-release-gate compare baseline.json candidate.json --max-drop-pp 0 --max-p95-increase-ms 50
 ```
 
 In CI, download the previous successful build's trusted baseline artifact, save the candidate report and run the third command offline. Preserve a failed candidate's original status when archiving reports. A positive success delta means better results. A positive p95 delta means slower responses. The default allows zero success-rate drop and leaves latency increase uncapped. Add `--format json` for a machine-readable comparison or `--report-only` for a warning.
 
-Each input must be a single `json-v1` report up to 64 KiB with measured samples. A blocked baseline or candidate blocks comparison. Missing timings, skipped work, invalid inputs, and unequal sample counts, threshold settings or transport settings return 2. Reports cannot establish target identity, credentials, equivalent assertions, host load or artifact authenticity.
+Each input must be a single `json-v1` report up to 64 KiB with measured samples. A blocked baseline or candidate blocks comparison. Missing timings, skipped work, invalid inputs, and unequal sample counts, threshold settings or transport settings return 2. Pass an optional `--check-id` (Action: `check-id`) on single-check runs using 1–64 ASCII characters starting with a letter or digit (`A-Z`, `a-z`, `0-9`, `.`, `_`, `-`). Two reports with matching IDs (or two legacy reports without IDs) can be compared; unequal IDs or a one-sided ID return 2 even in `--report-only` mode before thresholds are evaluated. A logical check ID only catches accidental mix-ups and cannot establish target identity, credentials, equivalent assertions, host load or artifact authenticity. Never derive a check ID from a URL or a credential.
 
 ### Save the Action's measurements
 
 The `json-report` Action input (CLI: `--json-report FILE`) writes the same versioned summary as
 `--format json-v1` without measuring again or changing the usual output and job summary.
 It records passing checks, blocks and advisory blocks, including suites and live comparisons.
+Optional `check-id` attaches a logical label to single-check `json-v1` reports (omitted on suites and live comparisons).
 Existing files are never overwritten; a write failure exits 2 even in advisory mode.
 Invalid configuration produces no report.
 

@@ -148,6 +148,12 @@
         "$ref": "#/$defs/check"
       }
     },
+    "check_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
     "settings": {
       "$ref": "#/$defs/settings"
     },
@@ -209,7 +215,12 @@
         "max_drop_pp",
         "p95_delta_ms",
         "max_p95_increase_ms"
-      ]
+      ],
+      "not": {
+        "required": [
+          "check_id"
+        ]
+      }
     },
     {
       "properties": {
@@ -221,7 +232,12 @@
           "maxItems": 20
         }
       },
-      "required": []
+      "required": [],
+      "not": {
+        "required": [
+          "check_id"
+        ]
+      }
     }
   ]
 }

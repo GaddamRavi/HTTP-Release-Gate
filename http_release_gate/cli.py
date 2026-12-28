@@ -3,7 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import re
 from dataclasses import replace
-from .artifacts import compare_files, versioned, write_versioned
+from .artifacts import check_id, compare_files, versioned, write_versioned
 from .suite import assertion, integer, load_policy, write_junit
 from collections import Counter, deque
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
@@ -417,6 +417,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--expect-status", help="comma-separated expected HTTP status codes (default 200)")
     parser.add_argument("--junit", metavar="FILE", help="write a new JUnit XML report")
     parser.add_argument("--json-report", metavar="FILE", help="write a new json-v1 report, refusing to overwrite")
+    parser.add_argument("--check-id", metavar="ID",
+                        help="optional bounded non-sensitive label for single-check json-v1 reports")
     parser.add_argument("--report-only", action="store_true",
                         help="warn and exit 0 for a block, retaining the decision and all errors")
     mode.add_argument("--port", type=int, help="port on 127.0.0.1")
@@ -512,6 +514,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_error_pct is not None or args.max_p99_ms is not None:
         if args.baseline_port is not None or args.demo == "drift" or args.interactive:
             parser.error("p99 and error budgets require a single check")
+    if args.check_id is not None:
+        if args.baseline_port is not None or args.demo == "drift" or args.interactive:
+            parser.error("--check-id requires a single check")
+        try:
+            check_id(args.check_id)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.min_pct is None:
         args.min_pct = 95
     if args.route:

@@ -264,6 +264,26 @@ endpoints:
                                    str(self.folder / "candidate.json")]), 0)
         self.assertEqual(len(self.server.calls), before)
 
+    def test_action_check_id_forwarding(self):
+        for name, label in (("baseline", "catalog-list"), ("candidate", "catalog-list"), ("other", "checkout")):
+            target = self.folder / f"{name}.json"
+            run = self.action(port=self.port, route="/created", samples="2", **{
+                "expect-status": "201", "json-report": str(target), "check-id": label})
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8"))["check_id"], label)
+        before = len(self.server.calls)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(main(["compare", str(self.folder / "baseline.json"),
+                                   str(self.folder / "candidate.json")]), 0)
+        err = StringIO()
+        with redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                main(["compare", str(self.folder / "baseline.json"),
+                      str(self.folder / "other.json"), "--report-only"])
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("check_id", err.getvalue())
+        self.assertEqual(len(self.server.calls), before)
+
     def test_cli_human_reports_and_metrics_keep_the_block(self):
         for args, expected in [
             (["--demo", "login", "--format", "text"], "Check for a login page"),

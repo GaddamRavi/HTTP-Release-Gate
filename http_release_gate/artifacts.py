@@ -3,9 +3,22 @@ import argparse
 from decimal import Decimal
 import json
 import math
+import re
 import sys
 
 from .request import reject_constant
+
+CHECK_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def check_id(value):
+    """Validate an opt-in, bounded non-sensitive logical check identifier."""
+    if type(value) is not str or not CHECK_ID_RE.fullmatch(value):
+        raise ValueError(
+            "check-id must be 1-64 ASCII characters starting with a letter or digit "
+            "(letters, digits, '.', '_' or '-')"
+        )
+    return value
 
 
 def summary(report):
@@ -35,6 +48,9 @@ def versioned(report, args):
                     drop_pp=report["drop_pp"], max_drop_pp=report["max_drop_pp"],
                     p95_delta_ms=report.get("p95_delta_ms"),
                     max_p95_increase_ms=report.get("max_p95_increase_ms"))
+    label = getattr(args, "check_id", None)
+    if label is not None:
+        result["check_id"] = check_id(label)
     return dict(result, kind="single", settings=settings, checks=[summary(report)])
 
 
@@ -61,6 +77,7 @@ def _validate(data):
             or data["kind"] != "single" or type(data["checks"]) is not list or len(data["checks"]) != 1
             or type(data["enforced"]) is not bool or data["decision"] not in ("pass", "block")):
         raise ValueError
+    label = check_id(data["check_id"]) if "check_id" in data else None
     settings = data["settings"]
     if (type(settings) is not dict or settings["method"] not in ("GET", "HEAD", "POST")
             or type(settings["https"]) is not bool or type(settings["keep_alive"]) is not bool
@@ -90,7 +107,7 @@ def _validate(data):
         raise ValueError
     if failed and row["decision"] == "pass":
         raise ValueError
-    return row, settings
+    return row, settings, label
 
 
 def read_report(filename):
@@ -117,10 +134,12 @@ def compare_files(argv):
     if not 0 <= args.max_drop_pp <= 100 or (args.max_p95_increase_ms is not None and args.max_p95_increase_ms < 0):
         parser.error("expected 0 to 100 percentage points and a nonnegative p95 allowance")
     try:
-        old, before = read_report(args.baseline)
-        new, after = read_report(args.candidate)
+        old, before, old_id = read_report(args.baseline)
+        new, after, new_id = read_report(args.candidate)
     except ValueError as exc:
         parser.error(str(exc))
+    if old_id != new_id:
+        parser.error("check_id values must match (both present and equal, or both absent)")
     if before != after or any(old[k] != new[k] for k in ("samples", "minimum_pct", "max_p95_ms", "max_p99_ms")):
         parser.error("sample counts, limits and request settings must match")
     delta = Decimal(str(new["p95_ms"])) - Decimal(str(old["p95_ms"]))

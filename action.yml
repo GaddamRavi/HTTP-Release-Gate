@@ -1,10 +1,13 @@
 name: HTTP Release Gate by Sudipta
-description: Check a local HTTP or HTTPS API against JSON, error rate and p95 latency limits before deployment.
+description: Check a local HTTP API against JSON, error rate and p95/p99 latency limits. Warn or block before deployment.
 author: Sudipta Patra
 branding:
   icon: check-circle
   color: green
 inputs:
+  enforce:
+    description: Fail the step on a block. Set false to warn and keep the decision. Errors always fail.
+    default: 'true'
   port:
     description: HTTP port on 127.0.0.1
     required: false
@@ -17,11 +20,38 @@ inputs:
   html:
     description: Create a new standalone HTML report
     default: ''
+  json-report:
+    description: Create a new json-v1 summary file from the same measurements
+    default: ''
+  check-id:
+    description: Optional bounded non-sensitive label for single-check json-v1 reports
+    default: ''
   timeout-ms:
     description: Socket timeout in milliseconds (1 to 60000)
     default: ''
+  expect-type:
+    description: Required JSON type for require-key
+    default: ''
   expect-json:
     description: Exact JSON scalar for require-key
+    default: ''
+  expect-content-type:
+    description: Required response media type without parameters
+    default: ''
+  require-header:
+    description: Required response header name
+    default: ''
+  max-p95-increase-ms:
+    description: Maximum p95 increase in milliseconds over a live baseline
+    default: ''
+  expect-status:
+    description: Comma-separated expected HTTP status codes for the work route
+    default: ''
+  min-items:
+    description: Minimum length of the array at require-key, inclusive
+    default: ''
+  max-items:
+    description: Maximum length of the array at require-key, inclusive
     default: ''
   save-shape:
     description: Save JSON response field names and types to a new file
@@ -44,6 +74,15 @@ inputs:
   ready:
     description: Readiness GET path, defaults to /ready in two-route mode
     default: ''
+  ready-retries:
+    description: Additional readiness attempts in two-route mode (0 to 30)
+    default: ''
+  ready-retry-delay-ms:
+    description: Milliseconds between readiness attempts (50 to 5000)
+    default: ''
+  keep-alive:
+    description: Reuse a connection for sequential work requests
+    default: 'false'
   work:
     description: Application path, defaults to /work in two-route mode
     default: ''
@@ -60,10 +99,13 @@ inputs:
     description: GET or HEAD, or POST with HTTP_RELEASE_GATE_JSON in the step environment.
     default: GET
   require-key:
-    description: Optional top-level JSON key
+    description: Optional top-level or dot-separated JSON key
     default: ''
   samples:
     description: Number of requests from 1 to 100, defaults to 20 for GET or HEAD and 1 for POST
+    default: ''
+  concurrency:
+    description: Workers sharing the sample count (1 to 8). Multiple workers require one GET route.
     default: ''
   min-pct:
     description: Minimum percentage of successful requests (default 95)
@@ -71,7 +113,19 @@ inputs:
   max-p95-ms:
     description: Optional p95 work request budget in whole milliseconds
     default: ''
+  max-p99-ms:
+    description: Optional p99 limit in whole milliseconds for a single check
+    default: ''
+  max-error-pct:
+    description: Optional error limit from 0 to 99.99 percent in place of min-pct
+    default: ''
 outputs:
+  enforced:
+    description: Whether a block fails this step
+    value: ${{ steps.gate.outputs.enforced }}
+  p99-ms:
+    description: Work request p99 in milliseconds, empty if disabled or skipped
+    value: ${{ steps.gate.outputs.p99-ms }}
   p95-ms:
     description: Work request p95 in milliseconds, empty if skipped
     value: ${{ steps.gate.outputs.p95-ms }}
@@ -91,13 +145,29 @@ runs:
       id: gate
       shell: bash
       env:
+        CHECK_ENFORCE: ${{ inputs.enforce }}
+        CHECK_CONTENT_TYPE: ${{ inputs.expect-content-type }}
+        CHECK_HEADER: ${{ inputs.require-header }}
+        CHECK_P95_INCREASE: ${{ inputs.max-p95-increase-ms }}
+        CHECK_STATUS: ${{ inputs.expect-status }}
+        CHECK_MIN_ITEMS: ${{ inputs.min-items }}
+        CHECK_MAX_ITEMS: ${{ inputs.max-items }}
+        CHECK_READY_RETRIES: ${{ inputs.ready-retries }}
+        CHECK_READY_DELAY: ${{ inputs.ready-retry-delay-ms }}
+        CHECK_KEEP_ALIVE: ${{ inputs.keep-alive }}
+        CHECK_CONCURRENCY: ${{ inputs.concurrency }}
+        CHECK_P99: ${{ inputs.max-p99-ms }}
+        CHECK_ERROR_LIMIT: ${{ inputs.max-error-pct }}
         CHECK_BASELINE: ${{ inputs.baseline-port }}
         CHECK_DROP: ${{ inputs.max-drop-pp }}
         CHECK_CONFIG: ${{ inputs.config }}
         CHECK_JUNIT: ${{ inputs.junit }}
         CHECK_HTML: ${{ inputs.html }}
+        CHECK_JSON_REPORT: ${{ inputs.json-report }}
+        CHECK_CHECK_ID: ${{ inputs.check-id }}
         CHECK_TIMEOUT: ${{ inputs.timeout-ms }}
         CHECK_EXPECT: ${{ inputs.expect-json }}
+        CHECK_EXPECT_TYPE: ${{ inputs.expect-type }}
         CHECK_PORT: ${{ inputs.port }}
         CHECK_ROUTE: ${{ inputs.route }}
         CHECK_HTTPS: ${{ inputs.https }}

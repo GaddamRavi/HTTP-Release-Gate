@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate summary v1",
+  "$defs": {
+    "check": {
+      "type": "object",
+      "required": [
+        "decision",
+        "samples",
+        "successes",
+        "success_pct",
+        "minimum_pct",
+        "p95_ms",
+        "p99_ms",
+        "max_p95_ms",
+        "max_p99_ms"
+      ],
+      "properties": {
+        "decision": {
+          "enum": [
+            "pass",
+            "block"
+          ]
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "successes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "success_pct": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "minimum_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "exclusiveMinimum": 0
+        },
+        "p95_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "p99_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_p95_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "max_p99_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "required": [
+        "method",
+        "https",
+        "keep_alive",
+        "workers",
+        "timeout_ms"
+      ],
+      "properties": {
+        "method": {
+          "enum": [
+            "GET",
+            "HEAD",
+            "POST"
+          ]
+        },
+        "https": {
+          "type": "boolean"
+        },
+        "keep_alive": {
+          "type": "boolean"
+        },
+        "workers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000
+        }
+      }
+    }
+  },
+  "type": "object",
+  "required": [
+    "schema_version",
+    "kind",
+    "decision",
+    "enforced",
+    "checks"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "enum": [
+        "single",
+        "comparison",
+        "suite"
+      ]
+    },
+    "decision": {
+      "enum": [
+        "pass",
+        "block"
+      ]
+    },
+    "enforced": {
+      "type": "boolean"
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/check"
+      }
+    },
+    "check_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "settings": {
+      "$ref": "#/$defs/settings"
+    },
+    "p95_delta_ms": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "max_p95_increase_ms": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "drop_pp": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": -100,
+      "maximum": 100
+    },
+    "max_drop_pp": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {
+          "const": "single"
+        },
+        "checks": {
+          "minItems": 1,
+          "maxItems": 1
+        }
+      },
+      "required": [
+        "settings"
+      ]
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "comparison"
+        },
+        "checks": {
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "settings",
+        "drop_pp",
+        "max_drop_pp",
+        "p95_delta_ms",
+        "max_p95_increase_ms"
+      ],
+      "not": {
+        "required": [
+          "check_id"
+        ]
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "suite"
+        },
+        "checks": {
+          "minItems": 1,
+          "maxItems": 20
+        }
+      },
+      "required": [],
+      "not": {
+        "required": [
+          "check_id"
+        ]
+      }
+    }
+  ]
+}

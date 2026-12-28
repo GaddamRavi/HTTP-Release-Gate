@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
-from .request import path, reject_constant
+from .request import header_checks, item_bound, parse_error_budget, path, reject_constant, validate_field_type
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,13 @@ class Endpoint:
     expected: tuple = ()
     expected_statuses: tuple[int, ...] = (200,)
     name: str | None = None
+    min_items: int | None = None
+    max_items: int | None = None
+    content_type: str | None = None
+    required_header: str | None = None
+    expected_type: str | None = None
+    max_p99_ms: int | None = None
+    max_error_bps: int | None = None
 
 
 def assertion(value):
@@ -37,7 +44,7 @@ def integer(value, field, maximum):
     return value
 
 
-def load_policy(filename):
+def read_yaml(filename, *, limit=65536, openapi=False):
     try:
         import yaml
     except ImportError:
@@ -46,22 +53,32 @@ def load_policy(filename):
     class Loader(yaml.SafeLoader):
         def construct_mapping(self, node, deep=False):
             mapping = super().construct_mapping(node, deep)
+            if openapi:
+                mapping = {str(k) if type(k) is int else k: v for k, v in mapping.items()}
             if len(mapping) != len(node.value) or any(type(k) is not str for k in mapping):
                 raise ValueError("use unique string keys")
             return mapping
 
     try:
         with open(filename, "rb") as source:
-            raw = source.read(65537)
-        if len(raw) > 65536:
-            raise ValueError("config exceeds 64 KiB")
+            raw = source.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("file too large")
         for token in yaml.scan(raw):
             if isinstance(token, (yaml.tokens.AliasToken, yaml.tokens.AnchorToken, yaml.tokens.TagToken)):
                 #raise ValueError("aliases, anchors and explicit tags are unsupported")
                 raise TypeError("aliases, anchors and explicit tags are unsupported")
         cfg = yaml.load(raw, Loader=Loader)
     except (OSError, yaml.YAMLError, ValueError, OverflowError, RecursionError, TypeError):
-        raise ValueError("invalid YAML file, duplicate field or unsupported syntax (64 KiB maximum)") from None
+        raise ValueError(f"invalid YAML file, duplicate field or unsupported syntax ({limit // 1024} KiB maximum)") from None
+    return cfg
+
+
+def load_policy(filename):
+    return parse_policy(read_yaml(filename))
+
+
+def parse_policy(cfg):
     if type(cfg) is not dict or set(cfg) - {"port", "timeout-ms", "endpoints"}:
         raise ValueError("expected port, optional timeout-ms and endpoints")
     port = integer(cfg.get("port"), "port", 65535)
@@ -70,43 +87,87 @@ def load_policy(filename):
     if type(rows) is not list or not 1 <= len(rows) <= 20:
         raise ValueError("provide 1 to 20 endpoints")
     endpoints = []
-    fields = {"name", "route", "samples", "min-pct", "max-p95-ms", "timeout-ms",
-              "require-key", "expect-json", "expect-status"}
-    for row in rows:
-        if type(row) is not dict or set(row) - fields or type(row.get("route")) is not str:
-            raise ValueError("each endpoint needs a route and supported fields only")
-        name = row.get("name")
-        if "name" in row and (type(name) is not str or not name or not name.isascii() or not name.isprintable() or len(name) > 64):
-            raise ValueError("endpoint name must be a nonempty printable ASCII string of at most 64 characters")
+    for index, row in enumerate(rows, 1):
         try:
-            route = path(row["route"])
-        except argparse.ArgumentTypeError as exc:
-            raise ValueError(str(exc)) from None
-        key = row.get("require-key")
-        if "require-key" in row and (type(key) is not str or not key):
-            raise ValueError("require-key must be a nonempty string")
-        expected = ()
-        if "expect-json" in row:
-            if not key or type(row["expect-json"]) is not str:
-                raise ValueError("expect-json requires require-key and a quoted JSON scalar")
-            expected = assertion(row["expect-json"])
-        expected_statuses = (200,)
-        if "expect-status" in row:
-            raw_status = row["expect-status"]
-            if type(raw_status) is int:
-                if not 100 <= raw_status <= 599:
-                    raise ValueError("expect-status must be between 100 and 599")
-                expected_statuses = (raw_status,)
-            elif type(raw_status) is list and 1 <= len(raw_status) <= 10 and all(type(s) is int and 100 <= s <= 599 for s in raw_status):
-                expected_statuses = tuple(raw_status)
-            else:
-                raise ValueError("expect-status must be an integer or list of 1 to 10 status codes (100-599)")
-        budget = integer(row["max-p95-ms"], "max-p95-ms", 3600000) if "max-p95-ms" in row else None
-        endpoints.append(Endpoint(route, integer(row.get("samples", 20), "samples", 100),
-                                  integer(row.get("min-pct", 95), "min-pct", 100), budget,
-                                  integer(row.get("timeout-ms", timeout), "timeout-ms", 60000),
-                                  key, expected, expected_statuses, name))
+            endpoints.append(parse_endpoint(row, timeout))
+        except ValueError as exc:
+            raise ValueError(f"endpoint {index}: {exc}") from None
     return port, endpoints
+
+
+_FIELDS = {"name", "route", "samples", "min-pct", "max-p95-ms", "max-p99-ms", "max-error-pct", "timeout-ms",
+          "require-key", "expect-json", "expect-type", "expect-status", "min-items", "max-items",
+          "expect-content-type", "require-header"}
+
+
+def _parse_yaml_error_budget(raw) -> int:
+    if type(raw) is int or type(raw) is float and math.isfinite(raw):
+        text = str(raw)
+    elif type(raw) is str:
+        text = raw
+    else:
+        raise ValueError("max-error-pct must be a percentage from 0 to 99.99")
+    return parse_error_budget(text)
+
+
+def parse_endpoint(row, timeout):
+    if type(row) is not dict or type(row.get("route")) is not str:
+        raise ValueError("route must be a string")
+    if set(row) - _FIELDS:
+        from difflib import get_close_matches
+        match = get_close_matches(min(set(row) - _FIELDS), sorted(_FIELDS), n=1, cutoff=0.75)
+        hint = f" (check {match[0]})" if match else ""
+        raise ValueError("unsupported endpoint field" + hint)
+    name = row.get("name")
+    if "name" in row and (type(name) is not str or not name or not name.isascii() or not name.isprintable() or len(name) > 64):
+        raise ValueError("endpoint name must be a nonempty printable ASCII string of at most 64 characters")
+    try:
+        route = path(row["route"])
+    except argparse.ArgumentTypeError as exc:
+        raise ValueError(str(exc)) from None
+    key = row.get("require-key")
+    if "require-key" in row and (type(key) is not str or not key):
+        raise ValueError("require-key must be a nonempty string")
+    expected = ()
+    if "expect-json" in row:
+        if not key or type(row["expect-json"]) is not str:
+            raise ValueError("expect-json requires require-key and a quoted JSON scalar")
+        expected = assertion(row["expect-json"])
+    min_items = item_bound(row["min-items"], "min-items") if "min-items" in row else None
+    max_items = item_bound(row["max-items"], "max-items") if "max-items" in row else None
+    if (min_items is not None or max_items is not None) and not key:
+        raise ValueError("min-items and max-items require require-key")
+    if (min_items is not None or max_items is not None) and expected:
+        raise ValueError("expect-json checks a scalar and cannot be combined with array bounds")
+    if min_items is not None and max_items is not None and min_items > max_items:
+        raise ValueError("min-items cannot be greater than max-items")
+    expected_type = row.get("expect-type")
+    if "expect-type" in row:
+        validate_field_type(expected_type, key, expected, min_items, max_items)
+    expected_statuses = (200,)
+    if "expect-status" in row:
+        raw_status = row["expect-status"]
+        if type(raw_status) is int:
+            if not 100 <= raw_status <= 599:
+                raise ValueError("expect-status must be between 100 and 599")
+            expected_statuses = (raw_status,)
+        elif type(raw_status) is list and 1 <= len(raw_status) <= 10 and all(type(s) is int and 100 <= s <= 599 for s in raw_status):
+            expected_statuses = tuple(raw_status)
+        else:
+            raise ValueError("expect-status must be an integer or list of 1 to 10 status codes (100-599)")
+    if "min-pct" in row and "max-error-pct" in row:
+        raise ValueError("choose min-pct or max-error-pct")
+    budget = integer(row["max-p95-ms"], "max-p95-ms", 3600000) if "max-p95-ms" in row else None
+    max_p99 = integer(row["max-p99-ms"], "max-p99-ms", 3600000) if "max-p99-ms" in row else None
+    max_error_bps = _parse_yaml_error_budget(row["max-error-pct"]) if "max-error-pct" in row else None
+    if any(k in row and row[k] is None for k in ("expect-content-type", "require-header")):
+        raise ValueError("expect-content-type and require-header must be strings")
+    media, header = header_checks(row.get("expect-content-type"), row.get("require-header"))
+    return Endpoint(route, integer(row.get("samples", 20), "samples", 100),
+                    integer(row.get("min-pct", 95), "min-pct", 100), budget,
+                    integer(row.get("timeout-ms", timeout), "timeout-ms", 60000),
+                    key, expected, expected_statuses, name, min_items, max_items, media, header,
+                    expected_type, max_p99, max_error_bps)
 
 
 def write_junit(filename, reports):

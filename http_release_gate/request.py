@@ -6,12 +6,16 @@ import re
 import ssl
 from dataclasses import dataclass, field
 
+from .shape import FIELD_TYPES, matches_field_type
+
 
 @dataclass(frozen=True)
 class Request:
     timeout_ms: int = 2000
     expected: tuple = ()
     expected_statuses: tuple[int, ...] = (200,)
+    min_items: int | None = None
+    max_items: int | None = None
     keep_alive: bool = False
     shape: dict | None = field(default=None, repr=False)
     ignore_fields: tuple[str, ...] = ()
@@ -20,6 +24,33 @@ class Request:
     authorization: str | None = field(default=None, repr=False)
     body: bytes | None = field(default=None, repr=False)
     method: str = "GET"
+    content_type: str | None = None
+    required_header: str | None = None
+    expected_type: str | None = None
+
+
+_TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]+"
+
+
+def header_checks(content_type, required_header):
+    if content_type is not None and (not isinstance(content_type, str)
+                                     or not re.fullmatch(f"{_TOKEN}/{_TOKEN}", content_type)):
+        raise ValueError("expect-content-type needs a media type such as application/json")
+    if required_header is not None and (not isinstance(required_header, str)
+                                        or not re.fullmatch(_TOKEN, required_header)):
+        raise ValueError("require-header needs one HTTP header name")
+    return content_type.lower() if content_type else None, required_header
+
+
+def validate_field_type(kind, key, expected, minimum, maximum):
+    if kind not in FIELD_TYPES:
+        raise ValueError("expect-type must be one of: " + ", ".join(FIELD_TYPES))
+    if not key:
+        raise ValueError("expect-type requires require-key")
+    if expected and not matches_field_type(expected[0], kind):
+        raise ValueError("expect-json is incompatible with expect-type")
+    if kind != "array" and (minimum is not None or maximum is not None):
+        raise ValueError("array bounds require expect-type array when a type is specified")
 
 
 def parse_status_codes(value: str) -> tuple[int, ...]:
@@ -49,6 +80,24 @@ def env_value(name):
     if not value or not value.strip():
         raise ValueError("required environment variable is missing or empty")
     return value
+
+
+def item_bound(value, field):
+    """Validate a --min-items / --max-items bound: a whole number >= 0."""
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{field} must be a whole number of 0 or more")
+    return value
+
+
+def parse_error_budget(value: str) -> int:
+    """Parse percentage points to integer basis points without float rounding."""
+    if not re.fullmatch(r"[0-9]{1,3}(?:[.][0-9]{1,2})?", value):
+        raise ValueError("use a percentage with at most two decimal places")
+    whole, _, fraction = value.partition(".")
+    points = int(whole) * 100 + int(fraction.ljust(2, "0"))
+    if points >= 10000:
+        raise ValueError("error limit must be less than 100%")
+    return points
 
 
 def reject_constant(_):

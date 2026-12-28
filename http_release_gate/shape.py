@@ -2,7 +2,8 @@
 import json
 
 MAX_SHAPE_BYTES = 65536
-_VALID_TYPES = {"null", "boolean", "number", "string", "array", "object"}
+FIELD_TYPES = ("string", "integer", "number", "boolean", "null", "object", "array")
+_VALID_TYPES = set(FIELD_TYPES) - {"integer"}  # Shape snapshots group all numbers together.
 
 
 def _json_type(value: object) -> str:
@@ -19,6 +20,13 @@ def _json_type(value: object) -> str:
     if isinstance(value, dict):
         return "object"
     raise ValueError(f"unsupported JSON value type: {type(value).__name__}")
+
+
+def matches_field_type(value: object, expected: str) -> bool:
+    # Shape snapshots deliberately do not distinguish integer from number.
+    if expected == "integer":
+        return type(value) is int
+    return _json_type(value) == expected
 
 
 def _type_set(node: dict) -> set[str]:

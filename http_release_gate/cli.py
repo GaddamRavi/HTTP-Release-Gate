@@ -3,14 +3,42 @@ import argparse
 import json
 import sys
 import time
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 
+from .artifacts import check_id, compare_files, versioned, write_versioned
 from .lab import LabService, serve
-from .report import explain, html_report, html_suite_report, latency, percent
-from .request import Request, parse_status_codes, path, reject_constant, request_options
-from .shape import diff_shapes, extract_shape, load_shape, save_shape
+from .report import (
+    decision_label,
+    explain,
+    html_report,
+    html_suite_report,
+    latency,
+    markdown_report,
+    markdown_suite_report,
+    percent,
+)
+from .request import (
+    Request,
+    header_checks,
+    item_bound,
+    parse_error_budget,
+    parse_status_codes,
+    path,
+    reject_constant,
+    request_options,
+    validate_field_type,
+)
+from .shape import (
+    FIELD_TYPES,
+    diff_shapes,
+    extract_shape,
+    load_shape,
+    matches_field_type,
+    save_shape,
+)
 from .suite import assertion, integer, load_policy, write_junit
 
 MAX_BODY = 65536
@@ -48,7 +76,8 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
           read_body: bool = False, request: Request | None = None,
           connection: HTTPConnection | None = None,
           captured_shape: list[dict] | None = None,
-          drift_out: list[str] | None = None) -> str:
+          drift_out: list[str] | None = None,
+          invalid_lengths: deque[int] | None = None) -> str:
     if request is None:
         request = Request()
     owns_connection = connection is None
@@ -68,6 +97,18 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
             if not owns_connection:
                 response.read(MAX_BODY)
             return f"http_{response.status}"
+        if request.content_type or request.required_header:
+            mismatch = None
+            if request.content_type:
+                media = response.headers.get_all("Content-Type", [])
+                if len(media) != 1 or media[0].split(";", 1)[0].strip().lower() != request.content_type:
+                    mismatch = "content_type_mismatch"
+            if request.required_header and request.required_header not in response.headers:
+                mismatch = "missing_header"
+            if mismatch:
+                if not owns_connection:
+                    connection.close()
+                return mismatch
         if needs_json or read_body:
             limit = MAX_BODY if needs_json else MAX_WORK_BODY
             body = response.read(limit + 1)
@@ -86,10 +127,20 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
                 actual = _resolve_json_key(data, required_key)
                 if actual is _MISSING:
                     return "missing_key"
+                if request.expected_type is not None and not matches_field_type(actual, request.expected_type):
+                    return "type_mismatch"
                 if request.expected:
                     expected = request.expected[0]
                     if type(actual) is not type(expected) or actual != expected:
                         return "value_mismatch"
+                if request.min_items is not None or request.max_items is not None:
+                    if not isinstance(actual, list):
+                        return "not_an_array"
+                    if ((request.min_items is not None and len(actual) < request.min_items)
+                            or (request.max_items is not None and len(actual) > request.max_items)):
+                        if invalid_lengths is not None:
+                            invalid_lengths.append(len(actual))
+                        return "items_out_of_range"
             if request.capture_shape and captured_shape is not None and not captured_shape:
                 captured_shape.append(extract_shape(data))
             if request.shape is not None:
@@ -110,11 +161,35 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
             connection.close()
 
 
+def error_budget(value: str) -> int:
+    """Parse percentage points to integer basis points without float rounding."""
+    try:
+        return parse_error_budget(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def parallel_samples(port, work, key, request, samples, workers, *, invalid_lengths=None):
+    def attempt(index):
+        started = time.perf_counter_ns()
+        result = probe(port, work, key, read_body=True, request=request, invalid_lengths=invalid_lengths)
+        return index, result, time.perf_counter_ns() - started
+
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="gate-worker")
+    try:
+        # The CLI caps this list at 100. Consume in submission order.
+        futures = [pool.submit(attempt, i) for i in range(1, samples + 1)]
+        return [future.result() for future in futures]
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
 def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
           key: str | None, max_p95_ms: int | None = None, *,
           #request: Request = Request(), ready_retries: int = 0,
           request: Request | None = None, ready_retries: int = 0,
-          ready_retry_delay_ms: int = 250) -> dict:
+          ready_retry_delay_ms: int = 250, concurrency: int = 1,
+          max_p99_ms: int | None = None, error_bps: int | None = None) -> dict:
     if request is None:
         request = Request()
     # Only the work route receives credentials or a body.
@@ -135,11 +210,22 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     captured_shape: list[dict] = []
     drift_lines: list[str] = []
     probe_kwargs: dict = {}
+    # Workers append at most one count per attempt. Never retain array contents.
+    invalid_lengths: deque[int] = deque()
+    if request.min_items is not None or request.max_items is not None:
+        probe_kwargs["invalid_lengths"] = invalid_lengths
     if request.capture_shape:
         probe_kwargs["captured_shape"] = captured_shape
     if request.shape is not None:
         probe_kwargs["drift_out"] = drift_lines
-    if readiness in ("ok", "skipped"):
+    if readiness in ("ok", "skipped") and concurrency > 1:
+        for index, result, elapsed in parallel_samples(port, work, key, request, samples, concurrency,
+                                                       invalid_lengths=invalid_lengths):
+            durations.append(elapsed)
+            results[result] += 1
+            if result != "ok":
+                failures.append({"request": index, "outcome": result})
+    elif readiness in ("ok", "skipped"):
         conn = _make_connection(port, request) if request.keep_alive else None
         try:
             for index in range(1, samples + 1):
@@ -166,19 +252,37 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
         and p95_ns is not None
         and p95_ns > max_p95_ms * 1_000_000
     )
-    passed = total > 0 and 100 * results["ok"] >= min_pct * total and not slow
+    p99_ns = sorted(durations)[(99 * total - 1) // 100] if total and max_p99_ms is not None else None
+    tail_slow = max_p99_ms is not None and p99_ns is not None and p99_ns > max_p99_ms * 1_000_000
+    if error_bps is None:
+        over_budget = 100 * results["ok"] < min_pct * total
+        minimum_pct: int | float = min_pct
+    else:
+        over_budget = 10000 * (total - results["ok"]) > error_bps * total
+        minimum_pct = (10000 - error_bps) / 100
+    passed = total > 0 and not (over_budget or slow or tail_slow)
     #report = {"decision": "pass" if passed else "block", "port": port, "ready": readiness,
     report: dict[str, object] = {
-              "decision": "pass" if passed else "block",
-              "port": port,
-              "ready": readiness,
-              "samples": total, "minimum_pct": min_pct,
+        "decision": "pass" if passed else "block",
+        "port": port,
+        "ready": readiness,
+              "samples": total, "minimum_pct": minimum_pct,
               "error_pct": round(100 * (total - results["ok"]) / total, 2) if total else None,
               "p95_ms": p95_ns / 1_000_000 if p95_ns is not None else None, "max_p95_ms": max_p95_ms,
               "latency_exceeded": slow,
               "durations_ms": [ns / 1_000_000 for ns in durations],
               "success_pct": round(100 * results["ok"] / total, 2) if total else None,
               "outcomes": dict(results), "failures": failures}
+    if concurrency > 1:
+        report["concurrency"] = concurrency
+    if max_p99_ms is not None:
+        report.update(p99_ms=p99_ns / 1_000_000 if p99_ns is not None else None,
+                      max_p99_ms=max_p99_ms, p99_exceeded=tail_slow)
+    if error_bps is not None:
+        report.update(max_error_pct=error_bps / 100, error_budget_exceeded=over_budget)
+    if invalid_lengths:
+        report["array_bounds"] = {"min_items": request.min_items, "max_items": request.max_items,
+                                  "failed_min": min(invalid_lengths), "failed_max": max(invalid_lengths)}
     if drift_lines:
         report["drift"] = drift_lines
     if captured_shape:
@@ -186,9 +290,16 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     return report
 
 
-def compare(baseline, candidate, max_drop_pp):
+def compare(baseline, candidate, max_drop_pp, max_p95_increase_ms=None):
     """Compare equal sample sizes with integer arithmetic, before rounding for display."""
     report = {**candidate, "baseline": baseline, "drop_pp": None, "max_drop_pp": max_drop_pp}
+    if max_p95_increase_ms is not None:
+        report.update(max_p95_increase_ms=max_p95_increase_ms, p95_delta_ms=None)
+        if baseline["p95_ms"] is not None and candidate["p95_ms"] is not None:
+            delta_ns = round(candidate["p95_ms"] * 1_000_000) - round(baseline["p95_ms"] * 1_000_000)
+            report["p95_delta_ms"] = delta_ns / 1_000_000
+            if candidate["decision"] == "pass" and delta_ns > max_p95_increase_ms * 1_000_000:
+                report.update(decision="block", reason="p95_increase")
     if baseline["decision"] != "pass":
         report.update(decision="block", reason="baseline")
     elif candidate["samples"]:
@@ -209,12 +320,23 @@ def render(report):
     prefix = (f"Baseline    {percent(report['baseline'])} · p95 {latency(report['baseline'])}\n"
               if "baseline" in report else "")
     errors = "skipped" if pct is None else f"{report['error_pct']:g}%"
-    return prefix + (f"Readiness   {report['ready']}\n"
+    extra = ""
+    if "p95_delta_ms" in report:
+        value = "skipped" if report["p95_delta_ms"] is None else f"{report['p95_delta_ms']:+} ms"
+        extra += f"p95 change  {value} (allowed +{report['max_p95_increase_ms']} ms)\n"
+    if "concurrency" in report:
+        extra += f"Workers     {report['concurrency']}\n"
+    if "p99_ms" in report:
+        value = "skipped" if report["p99_ms"] is None else f"{report['p99_ms']} ms"
+        extra += f"p99         {value} (limit {report['max_p99_ms']} ms)\n"
+    if "max_error_pct" in report:
+        extra += f"Error limit {report['max_error_pct']}%\n"
+    return prefix + extra + (f"Readiness   {report['ready']}\n"
             f"Requests    {result}\n"
             f"Error rate  {errors}\n"
             f"p95         {latency(report)}\n"
             f"Minimum     {report['minimum_pct']}%\n"
-            f"Decision    {report['decision'].upper()}\n"
+            f"Decision    {decision_label(report)}\n"
             f"Reason      {explain(report)}")
 
 
@@ -247,9 +369,19 @@ def prometheus(report):
     return "\n".join(lines)
 
 
+def gate_exit(decision: str, report_only: bool) -> int:
+    """Only a completed gate decision can be advisory. Errors still exit 2."""
+    if decision == "pass":
+        return 0
+    if report_only:
+        print("Warning: HTTP Release Gate would block this build (report-only mode).", file=sys.stderr)
+        return 0
+    return 1
+
+
 def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    allowed = {"config", "format", "junit", "html", "https", "ca_file", "method",
-               "interactive", "keep_alive", "ready_retries", "ready_retry_delay_ms", "ignore_field"}
+    allowed = {"config", "format", "junit", "html", "json_report", "https", "ca_file", "method",
+               "interactive", "keep_alive", "report_only", "ignore_field"}
     disallowed = any(
         v is not None and v is not False and v != []
         and not (k == "ready_retries" and v == 0)
@@ -257,7 +389,7 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         for k, v in vars(args).items() if k not in allowed
     )
     if disallowed or args.ignore_field or args.method != "GET" or args.format == "prometheus":
-        parser.error("--config supports GET, HTTPS, JUnit, HTML, keep-alive and text or JSON output")
+        parser.error("--config supports GET, HTTPS, JUnit, HTML, keep-alive and text, JSON or markdown output")
     try:
         args.port, endpoints = load_policy(args.config)
         base = request_options(args)
@@ -266,15 +398,24 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     reports = []
     for endpoint in endpoints:
         request = replace(base, timeout_ms=endpoint.timeout, expected=endpoint.expected,
-                          expected_statuses=endpoint.expected_statuses, keep_alive=args.keep_alive)
+                          expected_statuses=endpoint.expected_statuses, keep_alive=args.keep_alive,
+                          content_type=endpoint.content_type, required_header=endpoint.required_header,
+                          min_items=endpoint.min_items, max_items=endpoint.max_items,
+                          expected_type=endpoint.expected_type)
         report = check(args.port, None, endpoint.route, endpoint.samples, endpoint.minimum,
-                       endpoint.key, endpoint.budget, request=request)
+                       endpoint.key, endpoint.budget, request=request,
+                       max_p99_ms=endpoint.max_p99_ms, error_bps=endpoint.max_error_bps)
         if endpoint.name is not None:
             report["name"] = endpoint.name
+        if args.report_only:
+            report["enforced"] = False
         report["explanation"] = explain(report)
         reports.append(report)
     passed = all(r["decision"] == "pass" for r in reports)
     decision = "pass" if passed else "block"
+    suite: dict[str, object] = {"decision": decision, "endpoints": reports}
+    if args.report_only:
+        suite["enforced"] = False
     if args.junit is not None:
         try:
             write_junit(args.junit, reports)
@@ -283,27 +424,42 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.html:
         try:
             with open(args.html, "x", encoding="utf-8") as file:
-                file.write(html_suite_report(decision, reports))
+                file.write(html_suite_report(suite))
         except OSError as exc:
             parser.error(f"cannot write report: {exc}")
-    if args.format == "text" or (args.format is None and sys.stdout.isatty()):
+    _save_json_report(args, parser, suite)
+    if args.format == "markdown":
+        print(markdown_suite_report(suite))
+    elif args.format == "text" or (args.format is None and sys.stdout.isatty()):
         for i, report in enumerate(reports, 1):
             label = f"Endpoint {i} ({report['name']})" if "name" in report else f"Endpoint {i}"
             print(f"{label}\n{render(report)}")
-        print("Overall", decision.upper())
+        print("Overall", decision_label(suite))
     else:
-        print(json.dumps({"decision": decision, "endpoints": reports}, sort_keys=True))
-    return int(not passed)
+        print(json.dumps(versioned(suite, args) if args.format == "json-v1" else suite, sort_keys=True))
+    return gate_exit(decision, args.report_only)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+                                     epilog="Use init to generate YAML, --validate-config FILE to validate "
+                                            "offline, or compare BASELINE CANDIDATE for saved reports.")
+    parser.add_argument("--version", action="version", version="http-release-gate 1.0.0")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", metavar="YAML", help="check a list of local GET endpoints")
     parser.add_argument("--timeout-ms", type=int, help="socket timeout in milliseconds (default 2000)")
+    parser.add_argument("--expect-type", choices=FIELD_TYPES, help="required JSON type for --require-key")
     parser.add_argument("--expect-json", help="exact JSON scalar for --require-key")
+    parser.add_argument("--expect-content-type", help="required media type without parameters")
+    parser.add_argument("--require-header", help="require one response header by name")
+    parser.add_argument("--max-p95-increase-ms", type=int, help="allowed p95 increase over the baseline")
     parser.add_argument("--expect-status", help="comma-separated expected HTTP status codes (default 200)")
     parser.add_argument("--junit", metavar="FILE", help="write a new JUnit XML report")
+    parser.add_argument("--json-report", metavar="FILE", help="write a new json-v1 report, refusing to overwrite")
+    parser.add_argument("--check-id", metavar="ID",
+                        help="optional bounded non-sensitive label for single-check json-v1 reports")
+    parser.add_argument("--report-only", action="store_true",
+                        help="warn and exit 0 for a block, retaining the decision and all errors")
     mode.add_argument("--port", type=int, help="port on 127.0.0.1")
     mode.add_argument("--demo", choices=["healthy", "regression", "login", "drift"],
                       help="login returns HTML when JSON is expected")
@@ -326,15 +482,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--method", choices=["GET", "HEAD", "POST"], default="GET")
     parser.add_argument("--json-env", metavar="NAME", help="environment variable holding a repeatable JSON POST body")
     parser.add_argument("--samples", type=int, help="1 to 100 requests (default 20 GET/HEAD or 1 POST)")
+    parser.add_argument("--concurrency", type=int, help="1-8 workers for a single local GET route")
+    parser.add_argument("--max-p99-ms", type=int, help="maximum nearest-rank p99 in milliseconds")
+    parser.add_argument("--max-error-pct", type=error_budget, metavar="PERCENT",
+                        help="0 to 99.99 percent, replaces --min-pct")
     parser.add_argument("--min-pct", type=int)
     parser.add_argument("--max-p95-ms", type=int, help="block if p95 work duration exceeds this many milliseconds")
     parser.add_argument("--require-key", help="require a top-level or dot-path JSON key on work responses")
+    parser.add_argument("--min-items", type=int, help="require the --require-key JSON array to have at least N items")
+    parser.add_argument("--max-items", type=int, help="require the --require-key JSON array to have at most N items")
     parser.add_argument("--save-shape", metavar="FILE", help="save JSON response field names and types (no values)")
     parser.add_argument("--check-shape", metavar="FILE", help="block if response removes fields or changes types")
     parser.add_argument("--ignore-field", action="append", default=[], metavar="PATH",
                         help="ignore a field path during --check-shape (repeatable)")
-    parser.add_argument("--format", choices=["json", "text", "prometheus"])
+    parser.add_argument("--format", choices=["json", "json-v1", "text", "prometheus", "markdown"])
     return parser
+
+
+def _save_json_report(args, parser, report):
+    if args.json_report is not None:
+        try:
+            write_versioned(args.json_report, report, args)
+        except OSError:
+            parser.error("cannot create JSON report")
 
 
 def _emit_single_output(args: argparse.Namespace, parser: argparse.ArgumentParser, report: dict) -> None:
@@ -350,25 +520,54 @@ def _emit_single_output(args: argparse.Namespace, parser: argparse.ArgumentParse
         except OSError as exc:
             parser.error(f"cannot write report: {exc}")
 
+    _save_json_report(args, parser, report)
     fmt = args.format or ("text" if sys.stdout.isatty() else "json")
     if fmt == "prometheus":
         print(prometheus(report))
+    elif fmt == "markdown":
+        print(markdown_report(report))
     elif fmt == "text":
         print(render(report))
     else:
-        print(json.dumps(report, sort_keys=True))
+        print(json.dumps(versioned(report, args) if fmt == "json-v1" else report, sort_keys=True))
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["compare"]:
+        return compare_files(argv[1:])
+    if argv[:1] == ["init"]:
+        from .setup_policy import generate
+        return generate(argv[1:])
+    if any(arg.split("=", 1)[0] == "--validate-config" for arg in argv):
+        from .setup_policy import validate
+        return validate(argv)
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.config is not None:
         return run_suite(args, parser)
+    if args.max_error_pct is not None and args.min_pct is not None:
+        parser.error("choose --max-error-pct or --min-pct")
+    if args.max_p99_ms is not None and not 1 <= args.max_p99_ms <= 3600000:
+        parser.error("max-p99-ms must be between 1 and 3600000")
+    if (args.max_error_pct is not None or args.max_p99_ms is not None) and (
+        args.baseline_port is not None or args.demo == "drift" or args.interactive
+    ):
+        parser.error("p99 and error budgets require a single check")
+    if args.check_id is not None:
+        if args.baseline_port is not None or args.demo == "drift" or args.interactive:
+            parser.error("--check-id requires a single check")
+        try:
+            check_id(args.check_id)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.min_pct is None:
         args.min_pct = 95
     if args.route:
         if args.work or args.ready:
             parser.error("use --route alone or specify --ready and --work")
+        if args.ready_retries or args.ready_retry_delay_ms != 250:
+            parser.error("readiness retries need --ready and --work instead of --route")
         args.work = args.route
     else:
         args.ready = args.ready or "/ready"
@@ -379,6 +578,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("port must be between 1 and 65535")
     if not 1 <= args.samples <= 100 or not 1 <= args.min_pct <= 100:
         parser.error("samples and min-pct must each be between 1 and 100")
+    if args.concurrency is not None:
+        if not 1 <= args.concurrency <= min(args.samples, 8):
+            parser.error("concurrency must be 1-8 and cannot exceed samples")
+        if args.concurrency > 1 and (
+                not args.route or args.method != "GET" or args.keep_alive
+                or args.baseline_port is not None or args.save_shape is not None or args.check_shape is not None):
+            parser.error("multiple workers need one GET --route without keep-alive, baseline or shape files")
     if args.max_p95_ms is not None and args.max_p95_ms <= 0:
         parser.error("max-p95-ms must be a positive integer")
     if not 0 <= args.ready_retries <= 30:
@@ -391,7 +597,19 @@ def main(argv: list[str] | None = None) -> int:
         timeout = integer(args.timeout_ms if args.timeout_ms is not None else 2000, "timeout-ms", 60000)
         if args.expect_json is not None and not args.require_key:
             parser.error("--expect-json requires --require-key")
+        for flag, bound in (("--min-items", args.min_items), ("--max-items", args.max_items)):
+            if bound is not None:
+                item_bound(bound, flag)
+        if (args.min_items is not None or args.max_items is not None) and not args.require_key:
+            parser.error("--min-items and --max-items require --require-key")
+        if (args.min_items is not None or args.max_items is not None) and args.expect_json is not None:
+            parser.error("--expect-json checks a scalar and cannot be combined with array bounds")
+        if args.min_items is not None and args.max_items is not None and args.min_items > args.max_items:
+            parser.error("--min-items cannot be greater than --max-items")
         expected = assertion(args.expect_json) if args.expect_json is not None else ()
+        if args.expect_type is not None:
+            validate_field_type(args.expect_type, args.require_key, expected, args.min_items, args.max_items)
+        media, header = header_checks(args.expect_content_type, args.require_header)
         expected_statuses = parse_status_codes(args.expect_status) if args.expect_status is not None else (200,)
         if args.save_shape and args.check_shape:
             parser.error("use either --save-shape or --check-shape, not both")
@@ -399,8 +617,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--ignore-field requires --check-shape")
         expected_shape = load_shape(args.check_shape) if args.check_shape else None
         request = replace(request_options(args), timeout_ms=timeout, expected=expected,
+                          content_type=media, required_header=header,
                           expected_statuses=expected_statuses, shape=expected_shape,
-                          ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape))
+                          ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape),
+                          min_items=args.min_items, max_items=args.max_items, expected_type=args.expect_type)
     except ValueError as exc:
         parser.error(str(exc))
     if args.interactive:
@@ -412,6 +632,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.baseline_port is not None and (
             args.demo or not 1 <= args.baseline_port <= 65535 or args.port == args.baseline_port):
         parser.error("choose a different baseline port (1-65535) with --port")
+    if args.max_p95_increase_ms is not None and (
+            args.max_p95_increase_ms < 0 or not (args.baseline_port or args.demo == "drift")):
+        parser.error("--max-p95-increase-ms needs a comparison and a nonnegative limit")
     if args.max_drop_pp is not None and (
             not 0 <= args.max_drop_pp <= 100 or (not args.baseline_port and args.demo != "drift")):
         parser.error("--max-drop-pp requires a comparison and must be 0-100")
@@ -421,7 +644,8 @@ def main(argv: list[str] | None = None) -> int:
     def measure(port: int) -> dict:
         return check(port, args.ready, args.work, args.samples, args.min_pct, args.require_key,
                      args.max_p95_ms, request=request, ready_retries=args.ready_retries,
-                     ready_retry_delay_ms=args.ready_retry_delay_ms)
+                     ready_retry_delay_ms=args.ready_retry_delay_ms,
+                     concurrency=args.concurrency or 1, max_p99_ms=args.max_p99_ms, error_bps=args.max_error_pct)
 
     def simulate(scenario: str) -> dict:
         service = LabService()
@@ -437,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
         baseline = measure(args.baseline_port) if args.baseline_port else None
         report = measure(args.port)
     if baseline is not None:
-        report = compare(baseline, report, args.max_drop_pp or 0)
+        report = compare(baseline, report, args.max_drop_pp or 0, args.max_p95_increase_ms)
     captured = report.pop("captured_shape", None)
     if args.save_shape:
         if captured is None:
@@ -448,8 +672,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"cannot write shape file: {exc}")
         print(f"Saved response shape to {args.save_shape}. Review field names before committing.", file=sys.stderr)
     report["explanation"] = explain(report)
+    if args.report_only:
+        report["enforced"] = False
     _emit_single_output(args, parser, report)
-    return int(report["decision"] != "pass")
+    return gate_exit(report["decision"], args.report_only)
 
 
 if __name__ == "__main__":

@@ -89,6 +89,17 @@ def item_bound(value, field):
     return value
 
 
+def parse_error_budget(value: str) -> int:
+    """Parse percentage points to integer basis points without float rounding."""
+    if not re.fullmatch(r"[0-9]{1,3}(?:[.][0-9]{1,2})?", value):
+        raise ValueError("use a percentage with at most two decimal places")
+    whole, _, fraction = value.partition(".")
+    points = int(whole) * 100 + int(fraction.ljust(2, "0"))
+    if points >= 10000:
+        raise ValueError("error limit must be less than 100%")
+    return points
+
+
 def reject_constant(_):
     raise ValueError("invalid JSON number")
 

@@ -5,7 +5,7 @@ import json
 import math
 from xml.etree import ElementTree as ET
 
-from .request import header_checks, item_bound, path, reject_constant, validate_field_type
+from .request import header_checks, item_bound, parse_error_budget, path, reject_constant, validate_field_type
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,8 @@ class Endpoint:
     content_type: str | None = None
     required_header: str | None = None
     expected_type: str | None = None
+    max_p99_ms: int | None = None
+    max_error_bps: int | None = None
 
 
 def assertion(value):
@@ -92,9 +94,21 @@ def parse_policy(cfg):
     return port, endpoints
 
 
-_FIELDS = {"name", "route", "samples", "min-pct", "max-p95-ms", "timeout-ms",
+_FIELDS = {"name", "route", "samples", "min-pct", "max-p95-ms", "max-p99-ms", "max-error-pct", "timeout-ms",
           "require-key", "expect-json", "expect-type", "expect-status", "min-items", "max-items",
           "expect-content-type", "require-header"}
+
+
+def _parse_yaml_error_budget(raw) -> int:
+    if type(raw) is int:
+        text = str(raw)
+    elif type(raw) is float and math.isfinite(raw):
+        text = str(raw)
+    elif type(raw) is str:
+        text = raw
+    else:
+        raise ValueError("max-error-pct must be a percentage from 0 to 99.99")
+    return parse_error_budget(text)
 
 
 def parse_endpoint(row, timeout):
@@ -142,14 +156,19 @@ def parse_endpoint(row, timeout):
             expected_statuses = tuple(raw_status)
         else:
             raise ValueError("expect-status must be an integer or list of 1 to 10 status codes (100-599)")
+    if "min-pct" in row and "max-error-pct" in row:
+        raise ValueError("choose min-pct or max-error-pct")
     budget = integer(row["max-p95-ms"], "max-p95-ms", 3600000) if "max-p95-ms" in row else None
+    max_p99 = integer(row["max-p99-ms"], "max-p99-ms", 3600000) if "max-p99-ms" in row else None
+    max_error_bps = _parse_yaml_error_budget(row["max-error-pct"]) if "max-error-pct" in row else None
     if any(k in row and row[k] is None for k in ("expect-content-type", "require-header")):
         raise ValueError("expect-content-type and require-header must be strings")
     media, header = header_checks(row.get("expect-content-type"), row.get("require-header"))
     return Endpoint(route, integer(row.get("samples", 20), "samples", 100),
                     integer(row.get("min-pct", 95), "min-pct", 100), budget,
                     integer(row.get("timeout-ms", timeout), "timeout-ms", 60000),
-                    key, expected, expected_statuses, name, min_items, max_items, media, header, expected_type)
+                    key, expected, expected_statuses, name, min_items, max_items, media, header,
+                    expected_type, max_p99, max_error_bps)
 
 
 def write_junit(filename, reports):

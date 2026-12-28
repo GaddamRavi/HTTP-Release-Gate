@@ -93,7 +93,11 @@ def explain(report):
     if report.get("p99_exceeded"):
         reasons.append(f"p99 was {report['p99_ms']} ms, above {report['max_p99_ms']} ms.")
     if report.get("error_budget_exceeded"):
-        reasons.append(f"Error rate exceeded {report['max_error_pct']}% before rounding.")
+        failed = report["samples"] - report["outcomes"].get("ok", 0)
+        reasons.append(
+            f"Error rate exceeded {report['max_error_pct']}% before rounding "
+            f"(observed {report['error_pct']:g}%, {failed}/{report['samples']} requests)."
+        )
     elif "max_error_pct" not in report and report["outcomes"].get("ok", 0) * 100 < report["minimum_pct"] * report["samples"]:
         reasons.append(f"Success was {percent(report)}, below the required {report['minimum_pct']}%.")
     if report.get("drift"):

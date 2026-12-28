@@ -2,6 +2,8 @@
 
 **Stop a release when your API returns the wrong data or responds too slowly.** Run a check on your CI runner before deployment. Get a pass or block decision, the error rate and p95 latency.
 
+[![Sponsor this project](https://raw.githubusercontent.com/ppsudipta/HTTP-Release-Gate/main/docs/sponsor.svg)](https://github.com/sponsors/ppsudipta)
+
 ![Both checks returned HTTP 200 on all 20 requests. The first passed at 0.54 ms p95 and the second exceeded the 250 ms limit at 400.64 ms.](https://raw.githubusercontent.com/ppsudipta/HTTP-Release-Gate/main/docs/latency.png)
 
 [View the comparison](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/latency.png) · [Watch the original CI walkthrough](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v0.7.0/latency.gif)

@@ -2,6 +2,14 @@
 
 Notable changes to HTTP Release Gate.
 
+## 0.8.0 (unreleased)
+
+- Try a policy with `--report-only` or the Action's `enforce: 'false'`. A block warns and exits 0. Invalid settings and report errors still fail.
+- Check JSON array lengths with `min-items` and `max-items` in the CLI, YAML and Action. Thanks to @Djekia for [#86](https://github.com/ppsudipta/HTTP-Release-Gate/pull/86).
+- Set bounded GET concurrency, p99 limits and fractional error budgets in the CLI and Action.
+- Configure expected status, keep-alive and readiness retries directly in the Action. Non-default readiness retry settings now require two-route mode.
+- See failed request counts, observed array lengths and troubleshooting suggestions without recording response bodies.
+
 ## [0.7.1] - 2026-12-28
 
 ### Changed

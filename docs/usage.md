@@ -4,7 +4,9 @@ Use the installed `http-release-gate` command, `python3 release-check.pyz` or `p
 
 ## Requests
 
-The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For Action inputs, omit the leading `--`. The Action uses fixed environment names for authorization and JSON, as shown below.
+The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For the inputs in this table, use `--` before CLI options. The Action uses fixed environment names for authorization and JSON.
+
+**Version note** — This reference covers the v0.8.0 preview. The published v0.7.1 release lacks report-only mode, array bounds, concurrency, p99 and fractional error budgets. Its Action also lacks direct inputs for expected status, retries and keep-alive.
 
 | Input | Default | Behavior |
 | --- | --- | --- |
@@ -14,11 +16,15 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For Action inp
 | `require-key` | Off | Require this top-level or dot-separated nested key in a JSON object. |
 | `min-items`, `max-items` | Off | Require the `require-key` JSON array to have at least / at most N items (whole numbers, 0 or more). |
 | `expect-status` | `200` | Comma-separated expected HTTP status codes (100–599). |
-| `ready-retries` | `0` | Retry failed readiness probes up to N times (`ready-retry-delay-ms` default `250`). |
+| `ready-retries` | `0` | Retry readiness up to 30 times in two-route mode. Omit retries with `route` or `config`. |
+| `ready-retry-delay-ms` | `250` | Wait 50–5000 ms between readiness attempts. |
 | `keep-alive` | Off | Reuse one TCP/TLS connection across sequential work samples. |
-| `samples` | 20 GET/HEAD, 1 POST | Send 1–100 sequential requests. |
+| `samples` | 20 GET/HEAD, 1 POST | Send 1–100 requests in total. |
+| `concurrency` | 1 | Use 1–8 workers. Multiple workers need a single GET route. |
 | `min-pct` | 95 | Require 1–100 percent success, in whole numbers. |
 | `max-p95-ms` | Off | Positive whole milliseconds. |
+| `max-p99-ms` | Off | Maximum p99 in whole milliseconds for a single check. |
+| `max-error-pct` | Off | Use 0–99.99 percent in place of `min-pct` for a single check. |
 | `https`, `ca-file` | Off, system trust | Enable verified TLS. Optionally provide a PEM CA bundle. |
 | `method` | GET | HEAD checks status and headers without reading a response body. POST requires a JSON body. |
 | `baseline-port`, `max-drop-pp` | Off, 0 | Compare with another port and allow a drop in percentage points. |
@@ -76,13 +82,41 @@ The default timeout is two seconds per blocking socket operation. Set a separate
 
 | Exit | Meaning | Next step |
 | --- | --- | --- |
-| 0 | All limits passed | Continue the pipeline |
+| 0 | All limits passed or a block was advisory | Read the decision before promoting |
 | 1 | A check blocked the build | Hold promotion and inspect the explanation |
 | 2 | Invalid configuration or report write failure | Correct the job and rerun |
 
 The CLI prints text in a terminal and JSON when piped. Select `--format text`, `--format json`, `--format markdown` or [Prometheus](prometheus.md). Markdown prints a GitHub-flavored summary table for CI pull request comments, for one check or a `--config` suite. JSON includes ordered durations and one-based failure positions. Use `--html` with a new filename to create a standalone report. Reports omit URLs, authorization values and request and response bodies.
 
-GitHub Actions adds a job summary and outputs `decision`, `success-pct`, `error-pct` and `p95-ms`. Numeric outputs are empty when readiness fails. A block fails the step.
+GitHub Actions writes a job summary and exposes `decision`, `enforced`, `success-pct`, `error-pct`, `p95-ms` and `p99-ms`. Numeric outputs are empty when readiness fails. The p99 output is also empty unless a p99 limit was set. By default a block fails the step.
+
+## Report-only mode
+
+Try a new policy on pull requests before making it a deployment requirement. From the v0.8.0 source checkout, compare the same login page with and without enforcement.
+
+```sh
+python3 -m http_release_gate --demo login --report-only --format text  # warns, exits 0
+python3 -m http_release_gate --demo login --format text                # blocks, exits 1
+```
+
+For GitHub Actions, start your test API on the runner first. This example pins the preview commit. Use a route where the test data should include at least one product.
+
+```yaml
+- name: Preview the product check
+  id: products
+  uses: ppsudipta/HTTP-Release-Gate@8a3cac14d713607544062d1dd195a485fd1c382b
+  with:
+    port: '8001'
+    route: '/products'
+    require-key: products
+    min-items: '1'
+    max-p95-ms: '250'
+    enforce: 'false'
+```
+
+If every request returns `{"products":[]}`, the step succeeds with a warning. The summary shows **WOULD BLOCK** and explains that 20 of 20 requests returned an array of length 0. The outputs remain `decision=block` and `enforced=false`. Remove `enforce: 'false'` to start blocking the step.
+
+Advisory mode also works with YAML suites and comparisons. JSON keeps the original decision and adds `"enforced": false`. JUnit failures and Prometheus measurements still reflect the check. A separate JUnit consumer may fail its own step. Invalid configuration and report write errors still exit 2. A readiness failure is a block, so it warns in advisory mode. Keep enforcement enabled on a deployment gate that relies on the step's exit code.
 
 ## Compare your builds
 
@@ -154,7 +188,7 @@ http-release-gate --port 8001 --route /api/products --require-key products \
   --min-items 1 --max-items 100
 ```
 
-Both bounds are optional and inclusive, and must be whole numbers of 0 or more. In a YAML policy use the `min-items` and `max-items` keys on an endpoint with `require-key`. An array outside the bounds fails with `items_out_of_range`; a value that is not an array fails with `not_an_array`. Neither outcome logs the response body.
+Both bounds are optional and inclusive. Use whole numbers of 0 or more. In a YAML policy use the `min-items` and `max-items` keys on an endpoint with `require-key`. Avoid combining bounds with the scalar assertion `expect-json`. An array outside the bounds fails with `items_out_of_range`. Other types fail with `not_an_array`. For out-of-range requests the report includes the configured bounds and the smallest and largest failed lengths. Array contents stay out of reports.
 
 ### Response shape drift
 
@@ -184,11 +218,11 @@ The socket timeout is 1–60000 milliseconds per blocking operation, including r
     path: gate.xml
 ```
 
-Start your app and check out the policy first. In suite mode the Action exports the overall `decision` and writes a per-route table to the job summary. Single checks also support `expect-json`, `timeout-ms` and `junit` inputs. The project's [own CI workflow](../.github/workflows/release-reliability-tests.yml) posts one updated comment on same-repository PRs in a separate job without a checkout. Forks receive job summaries only. Using the Action alone does not grant write permissions or post comments.
+Start your app and check out the policy first. In suite mode the Action exports the overall `decision` and writes a per-route table to the job summary. The preview also exports `enforced`. Single checks also support `expect-json`, `timeout-ms` and `junit` inputs. The project's [own CI workflow](../.github/workflows/release-reliability-tests.yml) posts one updated comment on same-repository PRs in a separate job without a checkout. Forks receive job summaries only. Using the Action alone does not grant write permissions or post comments.
 
 ## Bounded concurrency and error budgets
 
-Available from a checkout of main after v0.7.1. These options are for the Python CLI. From the repository root, run a repeatable local GET against a test service you control.
+Available in the v0.8.0 preview CLI and Action. From the repository root, run a repeatable local GET against a test service you control.
 
 ```sh
 python3 -m http_release_gate --port 8001 --route /products --require-key products \
@@ -200,6 +234,6 @@ Four workers share **100 total attempts**. Each attempt uses a fresh connection.
 - Choose 1–8 workers, at most the sample count. Multiple workers require a single GET route on 127.0.0.1. Omit keep-alive, baseline comparison and shape files. The gate never retries failed work. Interrupting cancels queued work and waits for active requests to finish. Keep a separate CI job timeout.
 - Use `--max-error-pct` instead of `--min-pct`. Acceptable limits span 0 to 99.99 with up to two decimal places. The gate compares exact counts before display rounding. At 1%, one failure in 100 passes but one in 20 blocks.
 - `--max-p99-ms` accepts 1–3600000 whole milliseconds. Rank is `ceil(0.99 × N)` across all work attempts, including failures. Below 100 samples p99 is the slowest request. Equality passes. Every configured limit must pass.
-- Both new limits apply to single checks only. Use text or JSON for detailed measurements. YAML suites and the composite Action do not expose these options yet.
+- Both new limits apply to single checks only. The Action accepts `concurrency`, `max-error-pct` and `max-p99-ms` as direct inputs. YAML suites do not support these three settings.
 
 This short check can reveal errors that appear when requests overlap. Capacity planning still calls for a sustained load test.

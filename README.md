@@ -72,7 +72,17 @@ For a standalone download, get [release-check.pyz](https://github.com/ppsudipta/
 - [Reproduce a slow HTTP 200 with Node.js](https://github.com/ppsudipta/HTTP-Release-Gate/tree/main/examples/node)
 - [Check a Kubernetes pod or use GitLab and Jenkins](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/examples/README.md) · [Docker](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#docker) · [Prometheus and Grafana](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/prometheus.md)
 
-On the main branch, try [bounded concurrent GET requests, p99 and error budgets](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#bounded-concurrency-and-error-budgets) from a source checkout. These CLI options are not in v0.7.1.
+## Try a policy before enforcing it
+
+The v0.8.0 preview is available from a source checkout of `main`. The published v0.7.1 examples above still use the existing defaults.
+
+```sh
+python3 -m http_release_gate --demo login --report-only --format text
+```
+
+The login page returns HTTP 200. The gate prints **WOULD BLOCK**, explains that the response is invalid JSON and exits 0. Remove `--report-only` to fail the build. Invalid settings still fail in either mode.
+
+See [how to try the Action on a pull request](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#report-only-mode) and [check concurrent requests, p99 and error budgets](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#bounded-concurrency-and-error-budgets).
 
 The gate samples a local service. Your pipeline handles deployment and rollback. Use a separate load test for capacity planning.
 

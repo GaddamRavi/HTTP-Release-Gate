@@ -1,9 +1,9 @@
 """Assert decisions from the actual kubectl wrapper against the disposable CI pod."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -22,7 +22,7 @@ def main():
                    "--deployment", "products", "--container-port", "18887",
                    "--ready", "/ready", "--work", "/" + route, "--require-key", "products",
                    "--max-p95-ms", "250"]
-        attempt = subprocess.run(command, stdout=subprocess.PIPE, text=True, timeout=190)
+        attempt = subprocess.run(command, stdout=subprocess.PIPE, text=True, timeout=190, check=False)
         if attempt.returncode != code:
             raise RuntimeError(f"{route} returned {attempt.returncode}, expected {code}. {attempt.stdout}")
         report = json.loads(attempt.stdout)

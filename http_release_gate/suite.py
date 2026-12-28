@@ -1,8 +1,8 @@
 """Bounded YAML policies and JUnit evidence. Never copy request data into reports."""
 import argparse
-from dataclasses import dataclass
 import json
 import math
+from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
 from .request import header_checks, item_bound, parse_error_budget, path, reject_constant, validate_field_type
@@ -66,7 +66,8 @@ def read_yaml(filename, *, limit=65536, openapi=False):
             raise ValueError("file too large")
         for token in yaml.scan(raw):
             if isinstance(token, (yaml.tokens.AliasToken, yaml.tokens.AnchorToken, yaml.tokens.TagToken)):
-                raise ValueError("aliases, anchors and explicit tags are unsupported")
+                #raise ValueError("aliases, anchors and explicit tags are unsupported")
+                raise TypeError("aliases, anchors and explicit tags are unsupported")
         cfg = yaml.load(raw, Loader=Loader)
     except (OSError, yaml.YAMLError, ValueError, OverflowError, RecursionError, TypeError):
         raise ValueError(f"invalid YAML file, duplicate field or unsupported syntax ({limit // 1024} KiB maximum)") from None
@@ -100,9 +101,7 @@ _FIELDS = {"name", "route", "samples", "min-pct", "max-p95-ms", "max-p99-ms", "m
 
 
 def _parse_yaml_error_budget(raw) -> int:
-    if type(raw) is int:
-        text = str(raw)
-    elif type(raw) is float and math.isfinite(raw):
+    if type(raw) is int or type(raw) is float and math.isfinite(raw):
         text = str(raw)
     elif type(raw) is str:
         text = raw
@@ -116,7 +115,7 @@ def parse_endpoint(row, timeout):
         raise ValueError("route must be a string")
     if set(row) - _FIELDS:
         from difflib import get_close_matches
-        match = get_close_matches(sorted(set(row) - _FIELDS)[0], sorted(_FIELDS), n=1, cutoff=0.75)
+        match = get_close_matches(min(set(row) - _FIELDS), sorted(_FIELDS), n=1, cutoff=0.75)
         hint = f" (check {match[0]})" if match else ""
         raise ValueError("unsupported endpoint field" + hint)
     name = row.get("name")

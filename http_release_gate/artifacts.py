@@ -1,10 +1,10 @@
 """Stable summaries without URLs, response bodies, user labels or assertion values."""
 import argparse
-from decimal import Decimal
 import json
 import math
 import re
 import sys
+from decimal import Decimal
 
 from .request import reject_constant
 

@@ -1,8 +1,8 @@
 """Local-only policy generation. Nothing in an imported spec becomes executable code."""
 import argparse
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 from .suite import load_policy, parse_policy, read_yaml
 

@@ -1,9 +1,6 @@
 """Check what actually crosses the loopback connection and reaches CI logs."""
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
-from pathlib import Path
 import shutil
 import ssl
 import subprocess
@@ -11,6 +8,9 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "Bearer synthetic-test-value"
@@ -55,7 +55,7 @@ class Requests(unittest.TestCase):
     def invoke(self, server, *args, **env):
         result = subprocess.run([sys.executable, "-m", "http_release_gate", "--port",
                                  str(server.server_port), *args], cwd=ROOT, env={**os.environ, **env},
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, timeout=10, check=False)
         self.assert_private(result.stdout + result.stderr)
         return result
 
@@ -133,12 +133,12 @@ class Requests(unittest.TestCase):
             command = [sys.executable, str(ROOT / "tools/action_gate.py")]
             for flag in ["yes", "true"]:
                 env["CHECK_AUTH"] = flag
-                result = subprocess.run(command, env=env, capture_output=True, text=True, cwd=tmp, timeout=10)
+                result = subprocess.run(command, env=env, capture_output=True, text=True, cwd=tmp, timeout=10, check=False)
                 self.assertEqual(result.returncode, 2)
                 self.assert_private(result.stdout + result.stderr)
             self.assertEqual(server.sent, [])
             env["HTTP_RELEASE_GATE_AUTHORIZATION"] = TOKEN
-            result = subprocess.run(command, env=env, capture_output=True, text=True, cwd=tmp, timeout=10)
+            result = subprocess.run(command, env=env, capture_output=True, text=True, cwd=tmp, timeout=10, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(server.sent, [("POST", ROUTE, TOKEN, "application/json", BODY.encode())] * 2)
             self.assertIn("decision=pass", output.read_text())
@@ -152,7 +152,7 @@ class Requests(unittest.TestCase):
             env.update(CHECK_ROUTE=ROUTE, CHECK_PORT=str(server.server_port), CHECK_METHOD="HEAD",
                        CHECK_SAMPLES="1", GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary))
             result = subprocess.run([sys.executable, str(ROOT / "tools/action_gate.py")], env=env,
-                                    capture_output=True, text=True, cwd=tmp, timeout=10)
+                                    capture_output=True, text=True, cwd=tmp, timeout=10, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(server.sent, [("HEAD", ROUTE, None, None, b"")])
 

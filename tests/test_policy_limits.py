@@ -1,7 +1,7 @@
 """Exercise the offline YAML policy loader at its documented limits."""
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from http_release_gate.suite import load_policy
 
@@ -24,7 +24,7 @@ class PolicyLimitTests(unittest.TestCase):
         policy, routes = self.endpoint_policy(1)
         # Pad with a valid YAML comment, including a multibyte character.
         # The limit applies to UTF-8 bytes rather than decoded characters.
-        prefix = policy + "# café ".encode("utf-8")
+        prefix = policy + "# café ".encode()
         raw = prefix + b"x" * (size - len(prefix) - 1) + b"\n"
         self.assertEqual(len(raw), size)
         return raw, routes[0]

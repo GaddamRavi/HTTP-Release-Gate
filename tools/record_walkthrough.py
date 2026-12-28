@@ -3,8 +3,10 @@ import json
 import pathlib
 import subprocess
 import tempfile
+
 from playwright.sync_api import sync_playwright
-from http_release_gate.lab import LabService, serve, request_status, evaluate, REQUESTS
+
+from http_release_gate.lab import REQUESTS, LabService, evaluate, request_status, serve
 
 HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}body{margin:0;background:#151615;color:#f2f2ec;font:26px/1.35 system-ui,sans-serif}

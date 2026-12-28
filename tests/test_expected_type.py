@@ -1,15 +1,15 @@
 """Typed field contracts through the CLI, YAML policy and Action bridge."""
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import StringIO
+from pathlib import Path
 
 import yaml
 
@@ -127,6 +127,6 @@ class ExpectedTypeTests(unittest.TestCase):
                    "GITHUB_OUTPUT": str(Path(temp) / "output"),
                    "GITHUB_STEP_SUMMARY": str(Path(temp) / "summary")}
             result = subprocess.run([sys.executable, str(root / "tools/action_gate.py")],
-                                    env=env, capture_output=True, text=True, timeout=15)
+                                    env=env, capture_output=True, text=True, timeout=15, check=False)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(json.loads(result.stdout)["outcomes"], {"type_mismatch": 1})

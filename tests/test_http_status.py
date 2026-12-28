@@ -1,7 +1,7 @@
 """The gate accepts only HTTP 200, even when the response carries a valid body."""
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from http_release_gate.cli import check
 

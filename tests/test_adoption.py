@@ -1,16 +1,16 @@
 """Exercise the public Action inputs and real CLI against a loopback service."""
-from contextlib import redirect_stderr, redirect_stdout
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import StringIO
+from pathlib import Path
 from xml.etree import ElementTree
 
 import yaml
@@ -84,7 +84,7 @@ endpoints:
             outputs, summary = Path(tmp, "outputs"), Path(tmp, "summary")
             env.update(GITHUB_OUTPUT=str(outputs), GITHUB_STEP_SUMMARY=str(summary))
             result = subprocess.run([sys.executable, "-E", "-s", str(ROOT / "tools/action_gate.py")],
-                                    text=True, env=env, cwd=tmp, capture_output=True, timeout=10)
+                                    text=True, env=env, cwd=tmp, capture_output=True, timeout=10, check=False)
             data = outputs.read_text().splitlines() if outputs.exists() else []
             self.outputs = dict(line.split("=", 1) for line in data)
             self.summary = summary.read_text(encoding="utf-8") if summary.exists() else ""
@@ -145,7 +145,7 @@ endpoints:
 
     def test_suite_preview_preserves_junit_and_rejects_overwrite(self):
         xml, html = self.folder / "gate.xml", self.folder / "gate.html"
-        inputs = dict(config=str(self.config), enforce="false", junit=str(xml), html=str(html))
+        inputs = {"config": str(self.config), "enforce": "false", "junit": str(xml), "html": str(html)}
         run = self.action(**inputs)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.outputs, {"decision": "block", "enforced": "false"})
@@ -276,10 +276,9 @@ endpoints:
             self.assertEqual(main(["compare", str(self.folder / "baseline.json"),
                                    str(self.folder / "candidate.json")]), 0)
         err = StringIO()
-        with redirect_stderr(err):
-            with self.assertRaises(SystemExit) as ctx:
-                main(["compare", str(self.folder / "baseline.json"),
-                      str(self.folder / "other.json"), "--report-only"])
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            main(["compare", str(self.folder / "baseline.json"),
+                  str(self.folder / "other.json"), "--report-only"])
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("check_id", err.getvalue())
         self.assertEqual(len(self.server.calls), before)

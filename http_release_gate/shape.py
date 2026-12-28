@@ -134,7 +134,8 @@ def diff_shapes(expected: dict, actual: dict, ignore: set[str] | None = None, pr
 
 def _validate_shape_node(node: object, path: str = "<root>") -> None:
     if not isinstance(node, dict):
-        raise ValueError(f"invalid shape at {path}: expected object")
+        #raise ValueError(f"invalid shape at {path}: expected object")
+        raise TypeError(f"invalid shape at {path}: expected object")
     kind = node.get("type")
     if isinstance(kind, str):
         if kind not in _VALID_TYPES:

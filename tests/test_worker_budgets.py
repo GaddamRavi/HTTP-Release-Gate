@@ -75,9 +75,8 @@ class WorkerBudgets(unittest.TestCase):
         with patch("http_release_gate.cli.probe", side_effect=out_of_order):
             data = parallel_samples(1, "/", None, Request(), 8, 2)
         self.assertEqual([i for i, _, _ in data], list(range(1, 9)))
-        with patch("http_release_gate.cli.probe", side_effect=KeyboardInterrupt):
-            with self.assertRaises(KeyboardInterrupt):
-                parallel_samples(1, "/", None, Request(), 8, 2)
+        with patch("http_release_gate.cli.probe", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            parallel_samples(1, "/", None, Request(), 8, 2)
         self.assertFalse(any(t.name.startswith("gate-worker") for t in threading.enumerate()))
 
     def test_failure_position(self):

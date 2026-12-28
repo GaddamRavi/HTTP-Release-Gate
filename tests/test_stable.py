@@ -4,11 +4,11 @@ import copy
 import io
 import json
 import os
-from pathlib import Path
 import tempfile
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
 import yaml

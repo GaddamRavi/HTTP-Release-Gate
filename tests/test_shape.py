@@ -1,12 +1,12 @@
 """Tests for response shape recording and drift detection (--save-shape / --check-shape)."""
-from contextlib import redirect_stderr, redirect_stdout
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from io import StringIO
 import json
-from pathlib import Path
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import StringIO
+from pathlib import Path
 
 from http_release_gate.cli import main
 
@@ -225,8 +225,7 @@ class ShapeTests(unittest.TestCase):
             )
             res_save = subprocess.run(
                 [sys.executable, str(root / "tools/action_gate.py")],
-                env=env_save, cwd=tmp, capture_output=True, text=True, timeout=10,
-            )
+                env=env_save, cwd=tmp, capture_output=True, text=True, timeout=10, check=False)
             self.assertEqual(res_save.returncode, 0, res_save.stderr)
             self.assertTrue(shape_file.exists())
 
@@ -239,8 +238,7 @@ class ShapeTests(unittest.TestCase):
             )
             res_check = subprocess.run(
                 [sys.executable, str(root / "tools/action_gate.py")],
-                env=env_check, cwd=tmp, capture_output=True, text=True, timeout=10,
-            )
+                env=env_check, cwd=tmp, capture_output=True, text=True, timeout=10, check=False)
             self.assertEqual(res_check.returncode, 1, res_check.stderr)
             text = summary.read_text(encoding="utf-8")
             self.assertIn("items[].price  was number, now string", text)

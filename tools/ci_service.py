@@ -1,6 +1,6 @@
 """Isolated HTTP fixture for exercising release artifacts on a CI runner."""
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 class Products(BaseHTTPRequestHandler):

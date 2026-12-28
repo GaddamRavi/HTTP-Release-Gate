@@ -1,6 +1,6 @@
 """Regression checks for credentials and action references in checked-in workflows."""
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 import yaml
 

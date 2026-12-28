@@ -1,10 +1,10 @@
 """Exercise suite validation, typed assertions, timeouts and CI evidence."""
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 

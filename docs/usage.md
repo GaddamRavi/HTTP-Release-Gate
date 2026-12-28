@@ -1,12 +1,34 @@
 # HTTP Release Gate reference
 
-Use the installed `http-release-gate` command, `python3 release-check.pyz` or `python3 -m http_release_gate` from the repository root. Existing `release-check` commands and the source launcher `python3 release_check.py` still work. Check [SHA256SUMS](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v0.7.0/SHA256SUMS) alongside the downloads.
+Use the installed `http-release-gate` command, `python3 release-check.pyz` or `python3 -m http_release_gate` from the repository root. Existing `release-check` commands and the source launcher `python3 release_check.py` still work. Check [SHA256SUMS](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v1.0.0/SHA256SUMS) alongside the downloads.
+
+## Generate a policy
+
+Run `http-release-gate init` in a terminal for guided setup. For noninteractive setup, supply the options directly.
+
+```sh
+http-release-gate init --port 8001 --ready /health --route /products --require-key products --max-p95-ms 300 --github-actions
+http-release-gate --validate-config gate.yml
+```
+
+Setup creates `gate.yml` in the current directory. The optional health route is a separate suite check. Each API route starts with five attempts and requires 100% success. Review these defaults against a known-good build. Use `--output my-policy.yml` to write a different file without generating a workflow. Existing files are preserved.
+
+With `--github-actions`, the generated `.github/workflows/http-release-gate.yml` validates the policy on pull requests and manual runs. Add a trusted `.github/scripts/start-api.sh` that starts the test service in the background and waits for readiness. Once present, the workflow also runs the gate in warning mode. Review the script and thresholds before enabling enforcement.
+
+To import [an OpenAPI 3.x document](../examples/openapi.yml), use a fresh output path.
+
+```sh
+http-release-gate init --from-openapi examples/openapi.yml --port 18887 --output imported.yml
+http-release-gate --validate-config imported.yml
+```
+
+The importer accepts a local JSON or YAML file up to 1 MiB. It selects up to 20 literal GET routes with explicit 2xx codes and skips paths that need credentials, parameters, request bodies or unresolved operation references. It checks the JSON content type when every selected success response declares only `application/json`. It ignores server URLs, never fetches references and does not execute requests. Review routes, limits and base paths manually. YAML aliases, anchors and explicit tags are unsupported.
+
+Validation uses the same parser as `--config`. It exits 0 for valid policies or 2 for invalid input and writes no reports. For a pre-commit check, run `http-release-gate --validate-config gate.yml` before starting the application.
 
 ## Requests
 
 The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For the inputs in this table, use `--` before CLI options. The Action uses fixed environment names for authorization and JSON.
-
-**Version note** — This reference covers the v0.8.0 preview. The published v0.7.1 release lacks report-only mode, array bounds, concurrency, p99 and fractional error budgets. Its Action also lacks direct inputs for expected status, retries and keep-alive.
 
 | Input | Default | Behavior |
 | --- | --- | --- |
@@ -15,6 +37,9 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For the inputs
 | `ready`, `work` | `/ready`, `/work` | Without `route`, check readiness once before sampling a different path. |
 | `require-key` | Off | Require this top-level or dot-separated nested key in a JSON object. |
 | `min-items`, `max-items` | Off | Require the `require-key` JSON array to have at least / at most N items (whole numbers, 0 or more). |
+| `expect-content-type` | Off | Match the media type case-insensitively, ignoring parameters such as charset. |
+| `require-header` | Off | Require one response header name, case-insensitively. Values are never reported. |
+| `max-p95-increase-ms` | Off | Allow at most this many extra milliseconds over the live baseline. |
 | `expect-status` | `200` | Comma-separated expected HTTP status codes (100–599). |
 | `ready-retries` | `0` | Retry readiness up to 30 times in two-route mode. Omit retries with `route` or `config`. |
 | `ready-retry-delay-ms` | `250` | Wait 50–5000 ms between readiness attempts. |
@@ -36,7 +61,7 @@ Use an ASCII path beginning with a single slash. URL-encode spaces and non-ASCII
 Set a CI secret to the complete Authorization header value, including its scheme. For the CLI, supply the variable name using `--auth-env API_AUTH`. For GitHub Actions, use `auth: 'true'`. A missing or empty variable stops the check before any request. Use only trusted code and an isolated test service with a limited test credential. Never send secrets to a contributor's unreviewed build.
 
 ```yaml
-- uses: ppsudipta/HTTP-Release-Gate@v0.7.0
+- uses: ppsudipta/HTTP-Release-Gate@v1.0.0
   env:
     HTTP_RELEASE_GATE_AUTHORIZATION: ${{ secrets.TEST_API_AUTH }}
   with:
@@ -92,19 +117,19 @@ GitHub Actions writes a job summary and exposes `decision`, `enforced`, `success
 
 ## Report-only mode
 
-Try a new policy on pull requests before making it a deployment requirement. From the v0.8.0 source checkout, compare the same login page with and without enforcement.
+Try a new policy on pull requests before making it a deployment requirement. Compare the same login page with and without enforcement.
 
 ```sh
 python3 -m http_release_gate --demo login --report-only --format text  # warns, exits 0
 python3 -m http_release_gate --demo login --format text                # blocks, exits 1
 ```
 
-For GitHub Actions, start your test API on the runner first. This example pins the preview commit. Use a route where the test data should include at least one product.
+For GitHub Actions, start your test API on the runner first. Use a route where the test data should include at least one product.
 
 ```yaml
 - name: Preview the product check
   id: products
-  uses: ppsudipta/HTTP-Release-Gate@8a3cac14d713607544062d1dd195a485fd1c382b
+  uses: ppsudipta/HTTP-Release-Gate@v1.0.0
   with:
     port: '8001'
     route: '/products'
@@ -132,7 +157,31 @@ Both builds must pass the absolute check. The candidate must also stay within th
 
 For a single service, leave out `--baseline-port` and `--max-drop-pp`. Write JSON for your pipeline with `--format json`. Reports include one-based request numbers and failure types without saving URLs, credentials or response bodies.
 
+Set `--max-p95-increase-ms 50` alongside `--baseline-port` to catch regressions even when both builds meet the absolute limit. With a 100 ms baseline, 150 ms passes and 151 ms blocks. A zero allowance permits equal or faster results. A failed readiness probe still blocks the comparison.
+
+## Compare saved reports
+
+Save a single check from each build. Use the same endpoint, configuration and test environment for both.
+
+```sh
+http-release-gate --port 8000 --route /products --format json-v1 > baseline.json
+http-release-gate --port 8001 --route /products --format json-v1 > candidate.json
+http-release-gate compare baseline.json candidate.json --max-drop-pp 0 --max-p95-increase-ms 50
+```
+
+In CI, download the previous successful build's trusted baseline artifact, save the candidate report and run the third command offline. Preserve a failed candidate's original status when archiving reports. A positive success delta means better results. A positive p95 delta means slower responses. The default allows zero success-rate drop and leaves latency increase uncapped. Add `--format json` for a machine-readable comparison or `--report-only` for a warning.
+
+Each input must be a single `json-v1` report up to 64 KiB with measured samples. A blocked baseline or candidate blocks comparison. Missing timings, skipped work, invalid inputs, and unequal sample counts, threshold settings or transport settings return 2. Reports cannot establish target identity, credentials, equivalent assertions, host load or artifact authenticity.
+
+### Compatibility
+
+The [v1 JSON Schema](report-v1.schema.json) covers `--format json-v1` for single, comparison and suite runs. The checks array follows policy order, or baseline then candidate for comparisons. Times are milliseconds, percentages range from 0 to 100 and absent measurements are null. See [passing, blocked and skipped examples](../examples/reports). The default JSON output is separate and unchanged by this opt-in format.
+
+Within 1.x, existing documented flags, exit codes, Action inputs and the v1 report's required fields retain their meaning. Consumers should ignore additive fields and reject unknown schema versions. Breaking changes to the report contract require a new schema version.
+
 ## Docker
+
+Use [ppsudipta/http-release-gate:1.0.0](https://hub.docker.com/r/ppsudipta/http-release-gate) or build locally. See the [Compose walkthrough](../examples/compose/README.md) for isolated pass and block checks.
 
 ```sh
 docker build -t http-release-gate:local .
@@ -170,7 +219,7 @@ endpoints:
 
 Every route is checked in order, even after a block. Each must meet its own thresholds. The output uses endpoint numbers in file order to avoid disclosing URLs or expected values. A failed policy exits 1. Invalid configuration exits 2 before sending traffic. Files must fit in 64 KiB. Duplicate keys, anchors, aliases, explicit tags and unknown options are rejected.
 
-The top-level port and endpoints are required. Each endpoint needs a route. Optional `name` (non-sensitive label for reports) and `expect-status` (integer or list of status codes) are supported per endpoint. Defaults are 20 samples and 95% minimum success. Endpoint timeout overrides the file timeout. The optional p95 budget ranges from 1 to 3600000 ms. Suite mode supports `--https`, `--ca-file`, `--keep-alive`, `--html`, text, JSON, Markdown and JUnit. Use single-check mode for authenticated calls, POST, comparisons, readiness, and Prometheus.
+The top-level port and endpoints are required. Each endpoint needs a route. Optional `expect-content-type`, `require-header`, `name` (non-sensitive label for reports) and `expect-status` (integer or list of status codes) are supported per endpoint. Defaults are 20 samples and 95% minimum success. Endpoint timeout overrides the file timeout. The optional p95 budget ranges from 1 to 3600000 ms. Suite mode supports `--https`, `--ca-file`, `--keep-alive`, `--html`, text, JSON, Markdown and JUnit. Use single-check mode for authenticated calls, POST, comparisons, readiness, and Prometheus.
 
 ### Values, timeouts and JUnit
 
@@ -207,7 +256,7 @@ The socket timeout is 1–60000 milliseconds per blocking operation, including r
 
 ```yaml
 - run: python3 -m pip install "PyYAML>=6.0.2,<7"
-- uses: ppsudipta/HTTP-Release-Gate@v0.7.0
+- uses: ppsudipta/HTTP-Release-Gate@v1.0.0
   with:
     config: examples/gate.yml
     junit: gate.xml
@@ -218,11 +267,11 @@ The socket timeout is 1–60000 milliseconds per blocking operation, including r
     path: gate.xml
 ```
 
-Start your app and check out the policy first. In suite mode the Action exports the overall `decision` and writes a per-route table to the job summary. The preview also exports `enforced`. Single checks also support `expect-json`, `timeout-ms` and `junit` inputs. The project's [own CI workflow](../.github/workflows/release-reliability-tests.yml) posts one updated comment on same-repository PRs in a separate job without a checkout. Forks receive job summaries only. Using the Action alone does not grant write permissions or post comments.
+Start your app and check out the policy first. In suite mode the Action exports the overall `decision` and writes a per-route table to the job summary. It also exports `enforced`. Single checks also support `expect-json`, `timeout-ms` and `junit` inputs. The project's [own CI workflow](../.github/workflows/release-reliability-tests.yml) posts one updated comment on same-repository PRs in a separate job without a checkout. Forks receive job summaries only. Using the Action alone does not grant write permissions or post comments.
 
 ## Bounded concurrency and error budgets
 
-Available in the v0.8.0 preview CLI and Action. From the repository root, run a repeatable local GET against a test service you control.
+From the repository root, run a repeatable local GET against a test service you control.
 
 ```sh
 python3 -m http_release_gate --port 8001 --route /products --require-key products \

@@ -11,13 +11,15 @@
 Start your API on the same Linux runner with Python 3.10+ and Bash. A port and one route are enough.
 
 ```yaml
-- uses: ppsudipta/HTTP-Release-Gate@v0.7.1
+- uses: ppsudipta/HTTP-Release-Gate@v1.0.0
   with:
     port: '8001'
     route: '/products.json?limit=5'
 ```
 
 By default, at least 19 of 20 requests must return HTTP 200 with a complete, bounded response. Add `require-key: products` to catch an HTML login page and `max-p95-ms: '250'` to catch the slowdown shown above. A block fails the step. Make deployment depend on success.
+
+Set `enforce: 'false'` to try a policy in warning mode. A failed check reports **WOULD BLOCK** and keeps `decision=block`. Invalid settings still fail the step.
 
 **[Copy a complete workflow](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/examples/github-actions.yml)** into `.github/workflows/api-check.yml`. It starts a sample JSON service and checks it. Run it from Actions or open a pull request.
 
@@ -39,11 +41,25 @@ To check your own service on 127.0.0.1, change the port, route and expected JSON
 http-release-gate --port 8001 --route '/products?limit=5' --require-key products
 ```
 
-For nested JSON payloads or services that take a moment to boot:
+## Generate a policy
+
+Run `http-release-gate init` for guided setup, or use these commands in a project with an OpenAPI file.
 
 ```sh
-http-release-gate --port 8001 --require-key data.products --ready-retries 3
+http-release-gate init --from-openapi openapi.json --port 8001
+http-release-gate --validate-config gate.yml
 ```
+
+Review the generated GET routes before starting your local test API. The first two commands send no traffic. When the API is ready, run `http-release-gate --config gate.yml --report-only --format text`.
+
+For a products endpoint that should always return at least one item, check the media type, JSON structure and array length together.
+
+```sh
+http-release-gate --port 8001 --route /products --expect-content-type application/json \
+  --require-key data.products --min-items 1
+```
+
+## Catch a response change
 
 To catch response drift without writing per-field assertions, record the field names and types from your main branch and check pull requests against that file:
 
@@ -56,7 +72,7 @@ For a CI job summary, use `--format markdown`. To check status without reading a
 
 See the [full CLI & YAML reference](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md) for `--expect-status`, `--keep-alive`, `--ignore-field`, YAML suites, and HTML/JUnit reports.
 
-For a standalone download, get [release-check.pyz](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v0.7.1/release-check.pyz) and run `python3 release-check.pyz --demo healthy`. The [GitHub release](https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v0.7.1) includes the wheel and checksums.
+For a standalone download, get [release-check.pyz](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v1.0.0/release-check.pyz) and run `python3 release-check.pyz --demo healthy`. The [GitHub release](https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v1.0.0) includes the wheel and checksums.
 
 ## Choose your next check
 
@@ -69,18 +85,10 @@ For a standalone download, get [release-check.pyz](https://github.com/ppsudipta/
 - [Calculate a p95 latency budget with synthetic samples](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/latency-budget.md)
 - [Reproduce a slow HTTP 200 with Node.js](https://github.com/ppsudipta/HTTP-Release-Gate/tree/main/examples/node)
 - [Check a Kubernetes pod or use GitLab and Jenkins](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/examples/README.md) · [Docker](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#docker) · [Prometheus and Grafana](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/prometheus.md)
-
-## Try a policy before enforcing it
-
-The v0.8.0 preview is available from a source checkout of `main`. The published v0.7.1 examples above still use the existing defaults.
-
-```sh
-python3 -m http_release_gate --demo login --report-only --format text
-```
-
-The login page returns HTTP 200. The gate prints **WOULD BLOCK**, explains that the response is invalid JSON and exits 0. Remove `--report-only` to fail the build. Invalid settings still fail in either mode.
-
-See [how to try the Action on a pull request](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#report-only-mode) and [check concurrent requests, p99 and error budgets](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#bounded-concurrency-and-error-budgets).
+- [Generate a policy or GitHub Actions workflow](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#generate-a-policy)
+- [Compare saved reports offline](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#compare-saved-reports)
+- [Run the Docker Compose example](https://github.com/ppsudipta/HTTP-Release-Gate/tree/main/examples/compose) · [Docker Hub image](https://hub.docker.com/r/ppsudipta/http-release-gate)
+- [Check concurrent requests, p99 and error budgets](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#bounded-concurrency-and-error-budgets)
 
 The gate samples a local service. Your pipeline handles deployment and rollback. Use a separate load test for capacity planning.
 

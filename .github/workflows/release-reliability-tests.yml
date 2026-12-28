@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
-      - run: python -m pip install "PyYAML>=6.0.2,<7"
+      - run: python -m pip install "PyYAML>=6.0.2,<7" "jsonschema>=4.18,<5"
       - run: python -m unittest discover -s tests -v
       - run: python -m http_release_gate.lab --scenario regression
       - run: python -m http_release_gate.lab --scenario healthy
@@ -36,12 +36,24 @@ jobs:
           status=0
           docker run --rm --network none release-check:ci || status=$?
           test "$status" = 2
+      - name: Verify both outcomes inside the Compose service network
+        run: bash examples/compose/verify.sh
       - name: Start isolated HTTP fixture for the composite action
         run: |
           python3 tools/ci_service.py > "$RUNNER_TEMP/server.log" 2>&1 &
           echo "FIXTURE_PID=$!" >> "$GITHUB_ENV"
           curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:18887/ready
       - run: mkdir -p evidence
+      - name: Generate a policy and compare two local artifacts
+        run: |
+          http-release-gate --version | grep -F '1.0.0'
+          http-release-gate init --port 18887 --from-openapi examples/openapi.yml --output "$RUNNER_TEMP/generated.yml"
+          http-release-gate --validate-config "$RUNNER_TEMP/generated.yml"
+          http-release-gate --config "$RUNNER_TEMP/generated.yml" --format json-v1
+          for build in baseline candidate; do
+            http-release-gate --port 18887 --route /work --format json-v1 > "$RUNNER_TEMP/$build.json"
+          done
+          http-release-gate compare "$RUNNER_TEMP/baseline.json" "$RUNNER_TEMP/candidate.json" --max-p95-increase-ms 2000
       - name: Check both routes and export JUnit
         id: suite
         uses: ./
@@ -59,6 +71,8 @@ jobs:
         with:
           port: '18887'
           route: '/work?limit=5'
+          expect-content-type: application/json
+          require-header: Content-Length
           require-key: products
       - name: Preview a stricter policy against the empty products fixture
         id: preview
@@ -148,7 +162,7 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.10'
-      - run: python -m pip install "PyYAML>=6.0.2,<7"
+      - run: python -m pip install "PyYAML>=6.0.2,<7" "jsonschema>=4.18,<5"
       - run: python -m unittest discover -s tests -v
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -254,7 +268,10 @@ jobs:
           fi
   publish:
     needs: [loopback-tests, kubernetes-gate]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v0.7.1 ')
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository_id == '1503407516' && github.repository_owner_id == '38002776' &&
+      startsWith(github.event.head_commit.message, 'Release v1.0.0 ')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -267,10 +284,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.7.1 evidence/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "HTTP Release Gate v0.7.1" \
-            --notes "This documentation patch replaces the broken PyPI preview with a directly hosted comparison of two measured runs. The README also links to the animated CI report.
+          set -euo pipefail
+          (cd evidence && sha256sum --check --strict SHA256SUMS)
+          test -f evidence/http_release_gate-1.0.0-py3-none-any.whl
+          test -f evidence/http_release_gate-1.0.0.tar.gz
+          gh release create v1.0.0 evidence/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "HTTP Release Gate v1.0.0" \
+            --notes "Try a release policy in warning mode, then enforce it when the thresholds suit your service. Generate a YAML policy from a local OpenAPI document or use the setup wizard. Validate it offline before starting the API.
 
-          Runtime behavior is unchanged from v0.7.0. The Docker image remains at 0.7.0.
+          Check response headers and array lengths, cap p95 regressions, sample concurrent requests and compare saved build reports offline. The CLI and GitHub Action keep blocking by default.
 
-          [Quick start]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/v0.7.1#github-actions) · [Verification run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+          Install with pipx install http-release-gate==1.0.0 or download release-check.pyz for Python 3.10+. The standalone archive needs PyYAML for policy files.
+
+          Thanks to @Djekia for the array checks and everyone who contributed examples and tests.
+
+          [Quick start]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/v1.0.0#github-actions) · [Verification run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+  publish-packages:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start the existing publishing workflows for the verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v1.0.0" --jq .sha)" = "$GITHUB_SHA"
+          gh workflow run publish-pypi.yml --repo "$GITHUB_REPOSITORY" --ref main -f version=1.0.0
+          gh workflow run docker-hub.yml --repo "$GITHUB_REPOSITORY" --ref main -f namespace=ppsudipta

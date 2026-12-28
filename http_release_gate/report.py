@@ -10,6 +10,8 @@ def decision_label(report: dict) -> str:
 
 _HINTS = {
     "invalid_json": "Invalid JSON. Check for a login page or proxy error.",
+    "content_type_mismatch": "Unexpected or missing Content-Type. Check response serialization.",
+    "missing_header": "Required response header missing. Check application and proxy configuration.",
     "missing_key": "Required JSON key missing. Check the response structure and key path.",
     "value_mismatch": "Unexpected JSON value or type. Check the API contract and test data.",
     "not_an_array": "Expected a JSON array. Check the field type.",
@@ -77,6 +79,9 @@ def explain(report):
         return f"Readiness failed ({report['ready']}). Work requests were skipped for this build."
     if report["decision"] == "pass":
         return "The candidate met all configured limits."
+    if report.get("reason") == "p95_increase":
+        return (f"p95 increased by {report['p95_delta_ms']} ms. "
+                f"The allowed increase is {report['max_p95_increase_ms']} ms.")
     if report.get("reason") == "drop":
         return (f"Success fell by {report['drop_pp']:g} percentage points. "
                 f"The allowed drop is {report['max_drop_pp']} points.")

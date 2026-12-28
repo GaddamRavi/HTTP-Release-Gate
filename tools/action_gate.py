@@ -10,6 +10,8 @@ def main():
     cli = Path(__file__).resolve().parents[1] / "release_check.py"
     command = [sys.executable, "-E", "-s", str(cli), "--format=json"]
     for option, name in (("port", "PORT"), ("config", "CONFIG"), ("junit", "JUNIT"), ("html", "HTML"),
+                         ("expect-content-type", "CONTENT_TYPE"), ("require-header", "HEADER"),
+                         ("max-p95-increase-ms", "P95_INCREASE"),
                          ("min-items", "MIN_ITEMS"), ("max-items", "MAX_ITEMS"), ("expect-status", "STATUS"),
                          ("ready-retries", "READY_RETRIES"), ("ready-retry-delay-ms", "READY_DELAY"),
                          ("concurrency", "CONCURRENCY"), ("max-p99-ms", "P99"), ("max-error-pct", "ERROR_LIMIT"),
@@ -110,6 +112,9 @@ def main():
             print(f"\nError limit {report['max_error_pct']:g}%", file=summary)
         if "concurrency" in report:
             print(f"\nWorkers {report['concurrency']}", file=summary)
+        if report.get("p95_delta_ms") is not None:
+            print(f"\np95 change {report['p95_delta_ms']:+} ms "
+                  f"(allowed +{report['max_p95_increase_ms']} ms)", file=summary)
         if "baseline" in report:
             ref = report["baseline"]
             rate = "skipped" if ref["success_pct"] is None else f"{ref['success_pct']:g}%"

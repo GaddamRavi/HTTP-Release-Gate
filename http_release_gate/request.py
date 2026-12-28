@@ -22,6 +22,21 @@ class Request:
     authorization: str | None = field(default=None, repr=False)
     body: bytes | None = field(default=None, repr=False)
     method: str = "GET"
+    content_type: str | None = None
+    required_header: str | None = None
+
+
+_TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]+"
+
+
+def header_checks(content_type, required_header):
+    if content_type is not None and (not isinstance(content_type, str)
+                                     or not re.fullmatch(f"{_TOKEN}/{_TOKEN}", content_type)):
+        raise ValueError("expect-content-type needs a media type such as application/json")
+    if required_header is not None and (not isinstance(required_header, str)
+                                        or not re.fullmatch(_TOKEN, required_header)):
+        raise ValueError("require-header needs one HTTP header name")
+    return content_type.lower() if content_type else None, required_header
 
 
 def parse_status_codes(value: str) -> tuple[int, ...]:

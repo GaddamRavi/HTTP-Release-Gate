@@ -26,6 +26,15 @@ inputs:
   expect-json:
     description: Exact JSON scalar for require-key
     default: ''
+  expect-content-type:
+    description: Required response media type without parameters
+    default: ''
+  require-header:
+    description: Required response header name
+    default: ''
+  max-p95-increase-ms:
+    description: Maximum p95 increase in milliseconds over a live baseline
+    default: ''
   expect-status:
     description: Comma-separated expected HTTP status codes for the work route
     default: ''
@@ -128,6 +137,9 @@ runs:
       shell: bash
       env:
         CHECK_ENFORCE: ${{ inputs.enforce }}
+        CHECK_CONTENT_TYPE: ${{ inputs.expect-content-type }}
+        CHECK_HEADER: ${{ inputs.require-header }}
+        CHECK_P95_INCREASE: ${{ inputs.max-p95-increase-ms }}
         CHECK_STATUS: ${{ inputs.expect-status }}
         CHECK_MIN_ITEMS: ${{ inputs.min-items }}
         CHECK_MAX_ITEMS: ${{ inputs.max-items }}

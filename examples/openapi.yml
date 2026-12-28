@@ -1,0 +1,30 @@
+openapi: 3.0.3
+info:
+  title: Local products fixture
+  version: '1'
+paths:
+  /work:
+    get:
+      responses:
+        '200':
+          description: A list of products
+          content:
+            application/json:
+              schema:
+                type: object
+  /version:
+    get:
+      responses:
+        '200':
+          description: API version
+  /products/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: One product

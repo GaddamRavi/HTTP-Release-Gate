@@ -6,6 +6,8 @@ import os
 import re
 import ssl
 
+from .shape import FIELD_TYPES, matches_field_type
+
 
 @dataclass(frozen=True)
 class Request:
@@ -24,6 +26,7 @@ class Request:
     method: str = "GET"
     content_type: str | None = None
     required_header: str | None = None
+    expected_type: str | None = None
 
 
 _TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]+"
@@ -37,6 +40,17 @@ def header_checks(content_type, required_header):
                                         or not re.fullmatch(_TOKEN, required_header)):
         raise ValueError("require-header needs one HTTP header name")
     return content_type.lower() if content_type else None, required_header
+
+
+def validate_field_type(kind, key, expected, minimum, maximum):
+    if kind not in FIELD_TYPES:
+        raise ValueError("expect-type must be one of: " + ", ".join(FIELD_TYPES))
+    if not key:
+        raise ValueError("expect-type requires require-key")
+    if expected and not matches_field_type(expected[0], kind):
+        raise ValueError("expect-json is incompatible with expect-type")
+    if kind != "array" and (minimum is not None or maximum is not None):
+        raise ValueError("array bounds require expect-type array when a type is specified")
 
 
 def parse_status_codes(value: str) -> tuple[int, ...]:

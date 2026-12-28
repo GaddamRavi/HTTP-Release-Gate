@@ -26,6 +26,9 @@ inputs:
   timeout-ms:
     description: Socket timeout in milliseconds (1 to 60000)
     default: ''
+  expect-type:
+    description: Required JSON type for require-key
+    default: ''
   expect-json:
     description: Exact JSON scalar for require-key
     default: ''
@@ -160,6 +163,7 @@ runs:
         CHECK_JSON_REPORT: ${{ inputs.json-report }}
         CHECK_TIMEOUT: ${{ inputs.timeout-ms }}
         CHECK_EXPECT: ${{ inputs.expect-json }}
+        CHECK_EXPECT_TYPE: ${{ inputs.expect-type }}
         CHECK_PORT: ${{ inputs.port }}
         CHECK_ROUTE: ${{ inputs.route }}
         CHECK_HTTPS: ${{ inputs.https }}

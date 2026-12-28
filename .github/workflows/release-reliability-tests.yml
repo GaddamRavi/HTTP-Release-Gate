@@ -60,12 +60,41 @@ jobs:
           port: '18887'
           route: '/work?limit=5'
           require-key: products
+      - name: Preview a stricter policy against the empty products fixture
+        id: preview
+        uses: ./
+        with:
+          port: '18887'
+          route: /work
+          require-key: products
+          min-items: '1'
+          max-items: '10'
+          expect-status: '200'
+          samples: '4'
+          concurrency: '2'
+          max-error-pct: '0.25'
+          max-p99-ms: '1000'
+          enforce: 'false'
+      - name: Verify the advisory step succeeded and kept its block decision
+        env:
+          DECISION: ${{ steps.preview.outputs.decision }}
+          ENFORCED: ${{ steps.preview.outputs.enforced }}
+          ERRORS: ${{ steps.preview.outputs.error-pct }}
+          P99: ${{ steps.preview.outputs.p99-ms }}
+        run: |
+          test "$DECISION" = block
+          test "$ENFORCED" = false
+          test "$ERRORS" = 100.0
+          test -n "$P99"
       - name: Exercise the action on the runner
         id: local-check
         uses: ./
         with:
           port: '18887'
           require-key: products
+          ready-retries: '2'
+          ready-retry-delay-ms: '100'
+          keep-alive: 'true'
           max-p95-ms: '250'
       - name: Verify action outputs
         env:

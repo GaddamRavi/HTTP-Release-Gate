@@ -2,6 +2,52 @@
 from html import escape
 
 
+def decision_label(report: dict) -> str:
+    if report.get("enforced", True):
+        return report["decision"].upper()
+    return "WOULD BLOCK" if report["decision"] == "block" else "PASS (report-only)"
+
+
+_HINTS = {
+    "invalid_json": "Invalid JSON. Check for a login page or proxy error.",
+    "missing_key": "Required JSON key missing. Check the response structure and key path.",
+    "value_mismatch": "Unexpected JSON value or type. Check the API contract and test data.",
+    "not_an_array": "Expected a JSON array. Check the field type.",
+    "truncated_body": "Incomplete response. Check the server and Content-Length.",
+    "body_too_large": "Response exceeded the size limit. Check pagination.",
+    "transport_error": "Connection failed. Check service startup, TLS and timeouts.",
+}
+
+
+def failure_hints(report: dict) -> list[str]:
+    """Use only outcome codes, counts and numeric limits. Never echo payloads or keys."""
+    hints = []
+    for code, count in sorted(report["outcomes"].items(), key=lambda item: (-item[1], item[0])):
+        if code == "items_out_of_range" and "array_bounds" in report:
+            bounds = report["array_bounds"]
+            low, high = bounds["failed_min"], bounds["failed_max"]
+            actual = str(low) if low == high else f"{low} to {high}"
+            limits = []
+            if bounds["min_items"] is not None:
+                limits.append(f"at least {bounds['min_items']}")
+            if bounds["max_items"] is not None:
+                limits.append(f"at most {bounds['max_items']}")
+            hint = (f"Expected array length {' and '.join(limits)}, observed {actual}. "
+                    "Check filters and test data.")
+        elif code.startswith("http_"):
+            hint = f"Unexpected HTTP {code[5:]}. Check the route and expected status."
+        elif code in _HINTS:
+            if code == "transport_error" and count == report["samples"]:
+                continue  # Already explained with the port below.
+            hint = _HINTS[code]
+        else:
+            continue
+        hints.append(f"{count}/{report['samples']} requests: {hint}")
+        if len(hints) == 3:
+            break
+    return hints
+
+
 def percent(sample):
     pct = sample["success_pct"]
     return "Skipped" if pct is None else f"{pct:g}%"
@@ -48,6 +94,7 @@ def explain(report):
         reasons.append("Response shape drift: " + "; ".join(report["drift"][:5]) + ".")
     if report["latency_exceeded"]:
         reasons.append(f"Work requests exceeded the p95 budget at {latency(report)}.")
+    reasons.extend(failure_hints(report))
     return " ".join(reasons)
 
 
@@ -71,7 +118,7 @@ def card(name, sample):
 
 
 def _render_html_shell(decision: str, label: str, summary: str, cards: str, footer: str) -> str:
-    color = "#ffad92" if decision == "BLOCK" else "#70ecc2"
+    color = "#ffad92" if "BLOCK" in decision else "#70ecc2"
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HTTP Release Gate · {decision}</title>
@@ -109,23 +156,23 @@ def markdown_report(report: dict) -> str:
     """Render a GitHub-flavored Markdown summary for one check."""
     return markdown_table(
         ["Decision", "Readiness", "Success", "p95", "Explanation"],
-        [[report["decision"].upper(), report["ready"], percent(report), latency(report),
+        [[decision_label(report), report["ready"], percent(report), latency(report),
           explain(report)]],
     )
 
 
-def markdown_suite_report(decision: str, reports: list[dict]) -> str:
+def markdown_suite_report(suite: dict) -> str:
     """Render a GitHub-flavored Markdown summary for a YAML policy run."""
     rows = []
-    for index, report in enumerate(reports, 1):
-        rows.append([report.get("name") or f"Endpoint {index}", report["decision"].upper(),
+    for index, report in enumerate(suite["endpoints"], 1):
+        rows.append([report.get("name") or f"Endpoint {index}", decision_label(report),
                      report["ready"], percent(report), latency(report), explain(report)])
     table = markdown_table(["Endpoint", "Decision", "Readiness", "Success", "p95", "Explanation"], rows)
-    return f"**Overall decision: {decision.upper()}**\n\n{table}"
+    return f"**Overall decision: {decision_label(suite)}**\n\n{table}"
 
 
 def html_report(report: dict) -> str:
-    decision = report["decision"].upper()
+    decision = decision_label(report)
     label = "Synthetic demo" if "demo" in report else "Local HTTP check"
     cards = card("Baseline", report["baseline"]) if "baseline" in report else ""
     cards += card("Candidate", report)
@@ -135,11 +182,13 @@ def html_report(report: dict) -> str:
     return _render_html_shell(decision, label, explain(report), cards, footer)
 
 
-def html_suite_report(decision: str, reports: list[dict]) -> str:
+def html_suite_report(suite: dict) -> str:
     """Render a standalone HTML report for a multi-endpoint YAML policy run."""
-    upper = decision.upper()
+    upper = decision_label(suite)
+    reports = suite["endpoints"]
     cards = "".join(
         card(escape(r.get("name") or f"Endpoint {i}"), r)
+        + (f"<p>{escape(r['explanation'])}</p>" if r["decision"] == "block" else "")
         for i, r in enumerate(reports, 1)
     )
     summary = f"Checked {len(reports)} endpoint(s). Overall decision: {upper}."

@@ -24,6 +24,15 @@ http-release-gate --validate-config imported.yml
 
 The importer accepts a local JSON or YAML file up to 1 MiB. It selects up to 20 literal GET routes with explicit 2xx codes and skips paths that need credentials, parameters, request bodies or unresolved operation references. It checks the JSON content type when every selected success response declares only `application/json`. It ignores server URLs, never fetches references and does not execute requests. Review routes, limits and base paths manually. YAML aliases, anchors and explicit tags are unsupported.
 
+For a larger shared specification, select public GET operations by exact, case-sensitive tag before applying the 20-route limit:
+
+```sh
+http-release-gate init --from-openapi api.yml --include-tag catalog --port 8001 --output catalog.yml
+http-release-gate --validate-config catalog.yml
+```
+
+Untagged and nonmatching operations are skipped. The importer still rejects protected and otherwise ineligible routes. An empty tag, no eligible matching routes or more than 20 eligible matches is an error; existing files remain unchanged. `--include-tag` requires `--from-openapi`.
+
 Validation uses the same parser as `--config`. It exits 0 for valid policies or 2 for invalid input and writes no reports. For a pre-commit check, run `http-release-gate --validate-config gate.yml` before starting the application.
 
 ## Requests

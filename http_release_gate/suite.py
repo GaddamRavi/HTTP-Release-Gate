@@ -66,7 +66,6 @@ def read_yaml(filename, *, limit=65536, openapi=False):
             raise ValueError("file too large")
         for token in yaml.scan(raw):
             if isinstance(token, (yaml.tokens.AliasToken, yaml.tokens.AnchorToken, yaml.tokens.TagToken)):
-                #raise ValueError("aliases, anchors and explicit tags are unsupported")
                 raise TypeError("aliases, anchors and explicit tags are unsupported")
         cfg = yaml.load(raw, Loader=Loader)
     except (OSError, yaml.YAMLError, ValueError, OverflowError, RecursionError, TypeError):

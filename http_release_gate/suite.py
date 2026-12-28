@@ -95,6 +95,8 @@ def load_policy(filename):
         max_items = item_bound(row["max-items"], "max-items") if "max-items" in row else None
         if (min_items is not None or max_items is not None) and not key:
             raise ValueError("min-items and max-items require require-key")
+        if (min_items is not None or max_items is not None) and expected:
+            raise ValueError("expect-json checks a scalar and cannot be combined with array bounds")
         if min_items is not None and max_items is not None and min_items > max_items:
             raise ValueError("min-items cannot be greater than max-items")
         expected_statuses = (200,)

@@ -17,8 +17,6 @@ Start your API on the same Linux runner with Python 3.10+ and Bash. A port and o
     route: '/products.json?limit=5'
 ```
 
-**Upgrading after the repository rename?** Update the `uses:` line to match the one above. Your inputs can stay the same.
-
 By default, at least 19 of 20 requests must return HTTP 200 with a complete, bounded response. Add `require-key: products` to catch an HTML login page and `max-p95-ms: '250'` to catch the slowdown shown above. A block fails the step. Make deployment depend on success.
 
 **[Copy a complete workflow](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/examples/github-actions.yml)** into `.github/workflows/api-check.yml`. It starts a sample JSON service and checks it. Run it from Actions or open a pull request.

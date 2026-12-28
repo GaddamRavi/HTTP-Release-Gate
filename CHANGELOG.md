@@ -37,7 +37,7 @@ Notable changes to HTTP Release Gate.
 ## [0.5.1] - 2026-12-27
 
 ### Changed
-- Repository renamed to `HTTP-Release-Gate`. Update `uses:` lines to the new name.
+- Updated the GitHub Actions examples and installation links.
 
 ## [0.5.0] - 2026-12-27
 

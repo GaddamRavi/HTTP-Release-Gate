@@ -10,6 +10,7 @@ def main():
     cli = Path(__file__).resolve().parents[1] / "release_check.py"
     command = [sys.executable, "-E", "-s", str(cli), "--format=json"]
     for option, name in (("port", "PORT"), ("config", "CONFIG"), ("junit", "JUNIT"), ("html", "HTML"),
+                         ("json-report", "JSON_REPORT"),
                          ("expect-content-type", "CONTENT_TYPE"), ("require-header", "HEADER"),
                          ("max-p95-increase-ms", "P95_INCREASE"),
                          ("min-items", "MIN_ITEMS"), ("max-items", "MAX_ITEMS"), ("expect-status", "STATUS"),

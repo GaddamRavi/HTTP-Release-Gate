@@ -20,6 +20,9 @@ inputs:
   html:
     description: Create a new standalone HTML report
     default: ''
+  json-report:
+    description: Create a new json-v1 summary file from the same measurements
+    default: ''
   timeout-ms:
     description: Socket timeout in milliseconds (1 to 60000)
     default: ''
@@ -154,6 +157,7 @@ runs:
         CHECK_CONFIG: ${{ inputs.config }}
         CHECK_JUNIT: ${{ inputs.junit }}
         CHECK_HTML: ${{ inputs.html }}
+        CHECK_JSON_REPORT: ${{ inputs.json-report }}
         CHECK_TIMEOUT: ${{ inputs.timeout-ms }}
         CHECK_EXPECT: ${{ inputs.expect-json }}
         CHECK_PORT: ${{ inputs.port }}

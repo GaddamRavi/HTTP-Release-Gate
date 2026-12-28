@@ -160,6 +160,110 @@ endpoints:
         self.assertEqual(again.returncode, 2)
         self.assertFalse(self.outputs)
 
+    def test_json_report_uses_same_measurements_for_every_decision(self):
+        from jsonschema import Draft202012Validator
+        schema = json.loads((ROOT / "docs/report-v1.schema.json").read_text())
+        validate = Draft202012Validator(schema).validate
+        for name, inputs, code, decision in [
+            ("pass", {"port": self.port, "route": "/created", "expect-status": "201",
+                      "require-key": "items", "require-header": "Content-Length",
+                      "samples": "2"}, 0, "pass"),
+            ("block", {"port": self.port, "route": "/private-route", "require-key": "items",
+                       "min-items": "1", "samples": "2"}, 1, "block"),
+            ("advisory", {"port": self.port, "route": "/private-route", "require-key": "items",
+                          "min-items": "1", "samples": "2", "enforce": "false"}, 0, "block"),
+            ("suite", {"config": str(self.config), "enforce": "false",
+                       "junit": str(self.folder / "suite.xml"),
+                       "html": str(self.folder / "suite.html")}, 0, "block"),
+        ]:
+            with self.subTest(name=name):
+                self.server.calls.clear()
+                target = self.folder / f"{name}.json"
+                run = self.action(**inputs, **{"json-report": str(target)})
+                self.assertEqual(run.returncode, code, run.stderr)
+                report = json.loads(run.stdout)
+                saved = json.loads(target.read_text(encoding="utf-8"))
+                validate(saved)
+                row = report["endpoints"][0] if "endpoints" in report else report
+                self.assertEqual(saved["decision"], decision)
+                self.assertEqual(saved["enforced"], inputs.get("enforce") != "false")
+                self.assertEqual(saved["checks"][0]["samples"], 2)
+                self.assertEqual(saved["checks"][0]["successes"], row["outcomes"].get("ok", 0))
+                self.assertEqual(saved["checks"][0]["p95_ms"], row["p95_ms"])
+                self.assertEqual(len(self.server.calls), 2)
+                self.assertEqual(self.outputs["decision"], decision)
+                if name == "suite":
+                    self.assertTrue((self.folder / "suite.xml").is_file())
+                    self.assertIn("WOULD BLOCK", (self.folder / "suite.html").read_text())
+                for secret in ("/private-route", "/created", "private-value", "Products | API",
+                               "127.0.0.1", "content-length"):
+                    self.assertNotIn(secret.lower(), target.read_text(encoding="utf-8").lower())
+
+    def test_json_report_saves_skipped_readiness_block(self):
+        target = self.folder / "skipped.json"
+        run = self.action(port=self.port, work="/created", samples="2", **{"json-report": str(target)})
+        self.assertEqual(run.returncode, 1, run.stderr)
+        saved = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(saved["decision"], "block")
+        self.assertEqual(saved["checks"][0]["samples"], 0)
+        self.assertIsNone(saved["checks"][0]["p95_ms"])
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_json_report_refuses_overwrite_and_invalid_configuration(self):
+        target = self.folder / "saved.json"
+        target.write_text("keep me", encoding="utf-8")
+        inputs = {"port": self.port, "route": "/private-route", "samples": "1", "enforce": "false"}
+        run = self.action(**inputs, **{"json-report": str(target)})
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertFalse(self.outputs)
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
+        for invalid in (self.folder / "absent" / "report.json", self.folder):
+            run = self.action(**inputs, **{"json-report": str(invalid)})
+            self.assertEqual(run.returncode, 2, run.stderr)
+            self.assertFalse(self.outputs)
+        self.server.calls.clear()
+        missing = self.folder / "invalid.json"
+        run = self.action(**dict(inputs, samples="0"), **{"json-report": str(missing)})
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertFalse(missing.exists())
+        self.assertFalse(self.server.calls)
+
+    def test_json_report_for_live_comparison_and_saved_comparison(self):
+        from jsonschema import Draft202012Validator
+        schema = json.loads((ROOT / "docs/report-v1.schema.json").read_text())
+        baseline = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+        baseline.calls = []
+        worker = threading.Thread(target=baseline.serve_forever, daemon=True)
+        worker.start()
+        try:
+            target = self.folder / "comparison.json"
+            run = self.action(port=self.port, route="/created", samples="2", **{
+                "baseline-port": str(baseline.server_port), "expect-status": "201",
+                "json-report": str(target)})
+            self.assertEqual(run.returncode, 0, run.stderr)
+            report = json.loads(run.stdout)
+            saved = json.loads(target.read_text(encoding="utf-8"))
+            Draft202012Validator(schema).validate(saved)
+            self.assertEqual(saved["kind"], "comparison")
+            self.assertEqual([r["p95_ms"] for r in saved["checks"]],
+                             [report["baseline"]["p95_ms"], report["p95_ms"]])
+            self.assertEqual(len(baseline.calls), 2)
+            self.assertEqual(len(self.server.calls), 2)
+        finally:
+            baseline.shutdown()
+            worker.join()
+            baseline.server_close()
+        for name in ("baseline", "candidate"):
+            target = self.folder / f"{name}.json"
+            run = self.action(port=self.port, route="/created", samples="2", **{
+                "expect-status": "201", "json-report": str(target)})
+            self.assertEqual(run.returncode, 0, run.stderr)
+        before = len(self.server.calls)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(main(["compare", str(self.folder / "baseline.json"),
+                                   str(self.folder / "candidate.json")]), 0)
+        self.assertEqual(len(self.server.calls), before)
+
     def test_cli_human_reports_and_metrics_keep_the_block(self):
         for args, expected in [
             (["--demo", "login", "--format", "text"], "Check for a login page"),

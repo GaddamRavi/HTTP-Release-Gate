@@ -134,7 +134,6 @@ def diff_shapes(expected: dict, actual: dict, ignore: set[str] | None = None, pr
 
 def _validate_shape_node(node: object, path: str = "<root>") -> None:
     if not isinstance(node, dict):
-        #raise ValueError(f"invalid shape at {path}: expected object")
         raise TypeError(f"invalid shape at {path}: expected object")
     kind = node.get("type")
     if isinstance(kind, str):
@@ -170,7 +169,10 @@ def load_shape(filename: str) -> dict:
         data = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ValueError(f"invalid shape file: {exc}") from None
-    _validate_shape_node(data)
+    try:
+        _validate_shape_node(data)
+    except TypeError as exc:
+        raise ValueError(str(exc)) from None
     return data
 
 

@@ -5,7 +5,7 @@ import json
 import math
 from xml.etree import ElementTree as ET
 
-from .request import path, reject_constant
+from .request import item_bound, path, reject_constant
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,8 @@ class Endpoint:
     expected: tuple = ()
     expected_statuses: tuple[int, ...] = (200,)
     name: str | None = None
+    min_items: int | None = None
+    max_items: int | None = None
 
 
 def assertion(value):
@@ -70,7 +72,7 @@ def load_policy(filename):
         raise ValueError("provide 1 to 20 endpoints")
     endpoints = []
     fields = {"name", "route", "samples", "min-pct", "max-p95-ms", "timeout-ms",
-              "require-key", "expect-json", "expect-status"}
+              "require-key", "expect-json", "expect-status", "min-items", "max-items"}
     for row in rows:
         if type(row) is not dict or set(row) - fields or type(row.get("route")) is not str:
             raise ValueError("each endpoint needs a route and supported fields only")
@@ -89,6 +91,12 @@ def load_policy(filename):
             if not key or type(row["expect-json"]) is not str:
                 raise ValueError("expect-json requires require-key and a quoted JSON scalar")
             expected = assertion(row["expect-json"])
+        min_items = item_bound(row["min-items"], "min-items") if "min-items" in row else None
+        max_items = item_bound(row["max-items"], "max-items") if "max-items" in row else None
+        if (min_items is not None or max_items is not None) and not key:
+            raise ValueError("min-items and max-items require require-key")
+        if min_items is not None and max_items is not None and min_items > max_items:
+            raise ValueError("min-items cannot be greater than max-items")
         expected_statuses = (200,)
         if "expect-status" in row:
             raw_status = row["expect-status"]
@@ -104,7 +112,7 @@ def load_policy(filename):
         endpoints.append(Endpoint(route, integer(row.get("samples", 20), "samples", 100),
                                   integer(row.get("min-pct", 95), "min-pct", 100), budget,
                                   integer(row.get("timeout-ms", timeout), "timeout-ms", 60000),
-                                  key, expected, expected_statuses, name))
+                                  key, expected, expected_statuses, name, min_items, max_items))
     return port, endpoints
 
 

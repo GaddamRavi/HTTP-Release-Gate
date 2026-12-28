@@ -12,7 +12,7 @@ import time
 
 from .report import explain, html_report, html_suite_report, latency, markdown_report, markdown_suite_report, percent
 from .lab import LabService, serve
-from .request import Request, parse_status_codes, path, reject_constant, request_options
+from .request import Request, item_bound, parse_status_codes, path, reject_constant, request_options
 from .shape import diff_shapes, extract_shape, load_shape, save_shape
 
 MAX_BODY = 65536
@@ -89,6 +89,12 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
                     expected = request.expected[0]
                     if type(actual) is not type(expected) or actual != expected:
                         return "value_mismatch"
+                if request.min_items is not None or request.max_items is not None:
+                    if not isinstance(actual, list):
+                        return "not_an_array"
+                    if ((request.min_items is not None and len(actual) < request.min_items)
+                            or (request.max_items is not None and len(actual) > request.max_items)):
+                        return "items_out_of_range"
             if request.capture_shape and captured_shape is not None and not captured_shape:
                 captured_shape.append(extract_shape(data))
             if request.shape is not None:
@@ -307,7 +313,8 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     reports = []
     for endpoint in endpoints:
         request = replace(base, timeout_ms=endpoint.timeout, expected=endpoint.expected,
-                          expected_statuses=endpoint.expected_statuses, keep_alive=args.keep_alive)
+                          expected_statuses=endpoint.expected_statuses, keep_alive=args.keep_alive,
+                          min_items=endpoint.min_items, max_items=endpoint.max_items)
         report = check(args.port, None, endpoint.route, endpoint.samples, endpoint.minimum,
                        endpoint.key, endpoint.budget, request=request)
         if endpoint.name is not None:
@@ -376,6 +383,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-pct", type=int)
     parser.add_argument("--max-p95-ms", type=int, help="block if p95 work duration exceeds this many milliseconds")
     parser.add_argument("--require-key", help="require a top-level or dot-path JSON key on work responses")
+    parser.add_argument("--min-items", type=int, help="require the --require-key JSON array to have at least N items")
+    parser.add_argument("--max-items", type=int, help="require the --require-key JSON array to have at most N items")
     parser.add_argument("--save-shape", metavar="FILE", help="save JSON response field names and types (no values)")
     parser.add_argument("--check-shape", metavar="FILE", help="block if response removes fields or changes types")
     parser.add_argument("--ignore-field", action="append", default=[], metavar="PATH",
@@ -454,6 +463,13 @@ def main(argv: list[str] | None = None) -> int:
         timeout = integer(args.timeout_ms if args.timeout_ms is not None else 2000, "timeout-ms", 60000)
         if args.expect_json is not None and not args.require_key:
             parser.error("--expect-json requires --require-key")
+        for flag, bound in (("--min-items", args.min_items), ("--max-items", args.max_items)):
+            if bound is not None:
+                item_bound(bound, flag)
+        if (args.min_items is not None or args.max_items is not None) and not args.require_key:
+            parser.error("--min-items and --max-items require --require-key")
+        if args.min_items is not None and args.max_items is not None and args.min_items > args.max_items:
+            parser.error("--min-items cannot be greater than --max-items")
         expected = assertion(args.expect_json) if args.expect_json is not None else ()
         expected_statuses = parse_status_codes(args.expect_status) if args.expect_status is not None else (200,)
         if args.save_shape and args.check_shape:
@@ -463,7 +479,8 @@ def main(argv: list[str] | None = None) -> int:
         expected_shape = load_shape(args.check_shape) if args.check_shape else None
         request = replace(request_options(args), timeout_ms=timeout, expected=expected,
                           expected_statuses=expected_statuses, shape=expected_shape,
-                          ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape))
+                          ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape),
+                          min_items=args.min_items, max_items=args.max_items)
     except ValueError as exc:
         parser.error(str(exc))
     if args.interactive:

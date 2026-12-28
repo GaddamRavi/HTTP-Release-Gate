@@ -1,9 +1,9 @@
 """Bridge GitHub Actions inputs to the CLI without evaluating them as shell code."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 
 def main():
@@ -38,7 +38,7 @@ def main():
         command.extend(["--method=POST", "--json-env=HTTP_RELEASE_GATE_JSON"])
     elif method == "HEAD":
         command.append("--method=HEAD")
-    result = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=False)
     if result.returncode not in (0, 1) or not result.stdout:
         return 2
     report = json.loads(result.stdout)

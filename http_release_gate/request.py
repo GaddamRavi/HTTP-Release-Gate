@@ -1,10 +1,10 @@
 """Validate a loopback request before opening any connection."""
 import argparse
-from dataclasses import dataclass, field
 import json
 import os
 import re
 import ssl
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)

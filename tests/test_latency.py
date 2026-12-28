@@ -1,14 +1,14 @@
 """Boundary tests for the release decision and timings over a real TCP connection."""
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
 from http_release_gate.cli import check, compare, prometheus, render
@@ -79,7 +79,7 @@ class LatencyTests(unittest.TestCase):
     def test_invalid_budget(self):
         for bad in ("0", "-1", "1.1", "nan"):
             cli = [sys.executable, str(ROOT / "release_check.py"), "--port", "8001", "--max-p95-ms", bad]
-            self.assertEqual(subprocess.run(cli, capture_output=True, timeout=5).returncode, 2)
+            self.assertEqual(subprocess.run(cli, capture_output=True, timeout=5, check=False).returncode, 2)
 
     def test_action_blocks_delayed_http_200_body_without_json_check(self):
         class Handler(BaseHTTPRequestHandler):
@@ -105,7 +105,7 @@ class LatencyTests(unittest.TestCase):
                            CHECK_P95="5", CHECK_BASELINE="", CHECK_DROP="",
                            GITHUB_OUTPUT=str(outputs), GITHUB_STEP_SUMMARY=str(summary))
                 result = subprocess.run([sys.executable, str(ROOT / "tools/action_gate.py")],
-                                        env=env, cwd=tmp, capture_output=True, text=True, timeout=10)
+                                        env=env, cwd=tmp, capture_output=True, text=True, timeout=10, check=False)
             finally:
                 server.shutdown()
                 worker.join()

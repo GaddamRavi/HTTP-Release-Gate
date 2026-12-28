@@ -1,11 +1,11 @@
 """End-to-end checks for comparison policy, portable distribution and CI output."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from http_release_gate.cli import check, compare, prometheus
@@ -64,20 +64,20 @@ class ComparisonTests(unittest.TestCase):
             build(app)
             html = Path(tmp) / "check.html"
             args = [sys.executable, "-I", "-S", str(app), "--demo", "drift", "--html", str(html)]
-            run = subprocess.run(args, cwd=tmp, capture_output=True, text=True, timeout=10)
+            run = subprocess.run(args, cwd=tmp, capture_output=True, text=True, timeout=10, check=False)
             self.assertEqual(run.returncode, 1, run.stderr)
             report = json.loads(run.stdout)
             self.assertEqual(report["failures"], [{"request": 9, "outcome": "http_503"}])
             page = html.read_text(encoding="utf-8")
             self.assertIn("#9 http_503", page)
             self.assertNotIn("<script", page)
-            result = subprocess.run(args, cwd=tmp, capture_output=True, timeout=10)
+            result = subprocess.run(args, cwd=tmp, capture_output=True, timeout=10, check=False)
             self.assertEqual(result.returncode, 2)
             self.assertEqual(html.read_text(encoding="utf-8"), page)
 
     def test_login(self):
         result = subprocess.run([sys.executable, str(ROOT / "release_check.py"), "--demo", "login"],
-                                capture_output=True, text=True, timeout=8)
+                                capture_output=True, text=True, timeout=8, check=False)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["outcomes"], {"invalid_json": 20})
 
@@ -92,7 +92,7 @@ class ComparisonTests(unittest.TestCase):
                        CHECK_DROP="0", CHECK_SAMPLES="20", GITHUB_OUTPUT=str(outputs),
                        GITHUB_STEP_SUMMARY=str(summary))
             result = subprocess.run([sys.executable, str(ROOT / "tools/action_gate.py")],
-                                    env=env, cwd=tmp, capture_output=True, text=True, timeout=10)
+                                    env=env, cwd=tmp, capture_output=True, text=True, timeout=10, check=False)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("decision=block", outputs.read_text())
             self.assertIn("19/20", summary.read_text(encoding="utf-8"))
@@ -101,5 +101,5 @@ class ComparisonTests(unittest.TestCase):
         for args in [["--port", "8000", "--baseline-port", "8000"], ["--demo", "drift", "--max-drop-pp", "-1"],
                      ["--demo", "healthy", "--baseline-port", "8000"], ["--port", "8080", "--max-drop-pp", "1"]]:
             run = subprocess.run([sys.executable, str(ROOT / "release_check.py"), *args],
-                                 capture_output=True, timeout=6)
+                                 capture_output=True, timeout=6, check=False)
             self.assertEqual(run.returncode, 2, args)

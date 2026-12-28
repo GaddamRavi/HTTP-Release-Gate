@@ -1,11 +1,11 @@
 """Exercise CLI decisions over HTTP using only the standard library."""
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 import subprocess
 import sys
 import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 from http_release_gate.cli import check, probe
 
@@ -32,11 +32,7 @@ class Handler(BaseHTTPRequestHandler):
             body = b'{"data":{"products":[]}}'
         elif self.path == "/array":
             body = b'[{"products":[]}]'
-        elif self.path == "/broken" and self.server.count in (5, 10, 15):
-            code = 503
-        elif self.path == "/once" and self.server.count == 2:
-            code = 503
-        elif self.path == "/down":
+        elif self.path == "/broken" and self.server.count in (5, 10, 15) or self.path == "/once" and self.server.count == 2 or self.path == "/down":
             code = 503
         elif self.path == "/login":
             body = b"<html>Log in</html>"
@@ -69,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def invoke(port, *args):
     return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1].joinpath("release_check.py")),
-                           "--port", str(port), *args], capture_output=True, text=True, timeout=10)
+                           "--port", str(port), *args], capture_output=True, text=True, timeout=10, check=False)
 
 
 class Tests(unittest.TestCase):
@@ -162,7 +158,7 @@ class DemoTests(unittest.TestCase):
     def run_demo(self, *args, answer=None):
         cli = Path(__file__).resolve().parents[1] / "release_check.py"
         return subprocess.run([sys.executable, str(cli), *args], input=answer,
-                              text=True, capture_output=True, timeout=10)
+                              text=True, capture_output=True, timeout=10, check=False)
 
     def test_demo_failure_blocks_ci(self):
         result = self.run_demo("--demo", "regression")

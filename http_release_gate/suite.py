@@ -1,8 +1,8 @@
 """Bounded YAML policies and JUnit evidence. Never copy request data into reports."""
 import argparse
-from dataclasses import dataclass
 import json
 import math
+from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
 from .request import path, reject_constant
@@ -57,7 +57,8 @@ def load_policy(filename):
             raise ValueError("config exceeds 64 KiB")
         for token in yaml.scan(raw):
             if isinstance(token, (yaml.tokens.AliasToken, yaml.tokens.AnchorToken, yaml.tokens.TagToken)):
-                raise ValueError("aliases, anchors and explicit tags are unsupported")
+                #raise ValueError("aliases, anchors and explicit tags are unsupported")
+                raise TypeError("aliases, anchors and explicit tags are unsupported")
         cfg = yaml.load(raw, Loader=Loader)
     except (OSError, yaml.YAMLError, ValueError, OverflowError, RecursionError, TypeError):
         raise ValueError("invalid YAML file, duplicate field or unsupported syntax (64 KiB maximum)") from None

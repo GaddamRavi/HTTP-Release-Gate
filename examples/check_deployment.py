@@ -1,13 +1,13 @@
 """Wait for an existing rollout, then sample one pod over kubectl port-forward."""
 import argparse
 import os
-from pathlib import Path
 import queue
 import re
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 
 def forward_port(process, timeout=15):
@@ -65,7 +65,7 @@ def main():
                     check.extend(["--require-key", args.require_key])
                 if args.max_p95_ms is not None:
                     check.extend(["--max-p95-ms", str(args.max_p95_ms)])
-                return subprocess.run(check, timeout=65).returncode
+                return subprocess.run(check, timeout=65, check=False).returncode
             finally:
                 if proc.poll() is None:
                     proc.terminate()

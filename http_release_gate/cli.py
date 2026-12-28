@@ -1,17 +1,17 @@
 """Check a local HTTP service before promoting a build. Python 3.10+."""
 import argparse
-from dataclasses import replace
-from .suite import assertion, integer, load_policy, write_junit
-from collections import Counter
-from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import json
 import sys
 import time
+from collections import Counter
+from dataclasses import replace
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 
-from .report import explain, html_report, html_suite_report, latency, percent
 from .lab import LabService, serve
+from .report import explain, html_report, html_suite_report, latency, percent
 from .request import Request, parse_status_codes, path, reject_constant, request_options
 from .shape import diff_shapes, extract_shape, load_shape, save_shape
+from .suite import assertion, integer, load_policy, write_junit
 
 MAX_BODY = 65536
 MAX_WORK_BODY = 1024 * 1024
@@ -44,10 +44,13 @@ def _make_connection(port: int, request: Request) -> HTTPConnection:
 
 
 def probe(port: int, endpoint: str, required_key: str | None = None, *,
-          read_body: bool = False, request: Request = Request(),
+          #read_body: bool = False, request: Request = Request(),
+          read_body: bool = False, request: Request | None = None,
           connection: HTTPConnection | None = None,
           captured_shape: list[dict] | None = None,
           drift_out: list[str] | None = None) -> str:
+    if request is None:
+        request = Request()
     owns_connection = connection is None
     if connection is None:
         connection = _make_connection(port, request)
@@ -109,8 +112,11 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
 
 def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
           key: str | None, max_p95_ms: int | None = None, *,
-          request: Request = Request(), ready_retries: int = 0,
+          #request: Request = Request(), ready_retries: int = 0,
+          request: Request | None = None, ready_retries: int = 0,
           ready_retry_delay_ms: int = 250) -> dict:
+    if request is None:
+        request = Request()
     # Only the work route receives credentials or a body.
     if ready is None:
         readiness = "skipped"
@@ -122,7 +128,8 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
                 break
             time.sleep(ready_retry_delay_ms / 1000)
             readiness = probe(port, ready, request=ready_req)
-    results = Counter()
+   # results = Counter()
+    results: Counter[str] = Counter()
     failures = []
     durations = []
     captured_shape: list[dict] = []
@@ -153,12 +160,21 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     total = sum(results.values())
     # Nearest rank, using every work attempt including failures. Exclude readiness.
     p95_ns = sorted(durations)[(95 * total - 1) // 100] if total else None
-    slow = max_p95_ms is not None and total > 0 and p95_ns > max_p95_ms * 1_000_000
+    #slow = max_p95_ms is not None and total > 0 and p95_ns > max_p95_ms * 1_000_000
+    slow = (
+        max_p95_ms is not None
+        and p95_ns is not None
+        and p95_ns > max_p95_ms * 1_000_000
+    )
     passed = total > 0 and 100 * results["ok"] >= min_pct * total and not slow
-    report = {"decision": "pass" if passed else "block", "port": port, "ready": readiness,
+    #report = {"decision": "pass" if passed else "block", "port": port, "ready": readiness,
+    report: dict[str, object] = {
+              "decision": "pass" if passed else "block",
+              "port": port,
+              "ready": readiness,
               "samples": total, "minimum_pct": min_pct,
               "error_pct": round(100 * (total - results["ok"]) / total, 2) if total else None,
-              "p95_ms": p95_ns / 1_000_000 if total else None, "max_p95_ms": max_p95_ms,
+              "p95_ms": p95_ns / 1_000_000 if p95_ns is not None else None, "max_p95_ms": max_p95_ms,
               "latency_exceeded": slow,
               "durations_ms": [ns / 1_000_000 for ns in durations],
               "success_pct": round(100 * results["ok"] / total, 2) if total else None,

@@ -16,6 +16,14 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Install development dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run Ruff
+        run: ruff check
+
+      - name: Run Mypy
+        run: mypy http_release_gate
       - run: python -m pip install "PyYAML>=6.0.2,<7"
       - run: python -m unittest discover -s tests -v
       - run: python -m http_release_gate.lab --scenario regression

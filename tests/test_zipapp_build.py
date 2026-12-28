@@ -1,12 +1,12 @@
 """Verify the portable build is reproducible and runs without the checkout."""
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -60,8 +60,7 @@ class ZipappBuildTests(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, "-I", "-S", str(archives[0]),
                  "--demo", "healthy", "--format", "json"],
-                cwd=run_directory, text=True, capture_output=True, timeout=10,
-            )
+                cwd=run_directory, text=True, capture_output=True, timeout=10, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             report = json.loads(result.stdout)
             self.assertEqual(report["decision"], "pass")

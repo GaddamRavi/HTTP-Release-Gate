@@ -1,11 +1,11 @@
 """Exercise the wrapper against a fake kubectl and a real loopback server."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from http_release_gate.lab import LabService, serve
 
@@ -42,7 +42,7 @@ esac
                                    "--max-p95-ms", "1500"],
                                   text=True, capture_output=True, timeout=10,
                                   env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
-                                       "FAIL": fail, "PORT": str(port)})
+                                       "FAIL": fail, "PORT": str(port)}, check=False)
 
     def test_decisions(self):
         service = LabService()

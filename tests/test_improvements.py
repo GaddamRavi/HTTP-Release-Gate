@@ -1,15 +1,15 @@
 """Tests for nested JSON keys, status codes, keep-alive, readiness retries, and suite enhancements."""
-from contextlib import redirect_stderr, redirect_stdout
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from io import StringIO
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import StringIO
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from http_release_gate.cli import check, main
@@ -163,8 +163,7 @@ endpoints:
             )
             result = subprocess.run(
                 [sys.executable, str(ROOT / "tools/action_gate.py")],
-                env=env, cwd=tmp, capture_output=True, text=True, timeout=10,
-            )
+                env=env, cwd=tmp, capture_output=True, text=True, timeout=10, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("decision=pass", outputs.read_text(encoding="utf-8"))
             self.assertIn("created-check", summary.read_text(encoding="utf-8"))

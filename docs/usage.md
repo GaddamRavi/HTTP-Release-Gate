@@ -182,6 +182,53 @@ In CI, download the previous successful build's trusted baseline artifact, save 
 
 Each input must be a single `json-v1` report up to 64 KiB with measured samples. A blocked baseline or candidate blocks comparison. Missing timings, skipped work, invalid inputs, and unequal sample counts, threshold settings or transport settings return 2. Reports cannot establish target identity, credentials, equivalent assertions, host load or artifact authenticity.
 
+### Save the Action's measurements
+
+The `json-report` Action input (CLI: `--json-report FILE`) writes the same versioned summary as
+`--format json-v1` without measuring again or changing the usual output and job summary.
+It records passing checks, blocks and advisory blocks, including suites and live comparisons.
+Existing files are never overwritten; a write failure exits 2 even in advisory mode.
+Invalid configuration produces no report.
+
+For a runner with a local test API, check out a reviewed revision containing this feature
+and prepare an evidence directory before running the Action:
+
+```yaml
+- run: mkdir -p evidence
+- uses: ./
+  with:
+    port: '8001'
+    route: /products
+    json-report: evidence/candidate.json
+- uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+  if: always()
+  with:
+    name: candidate
+    path: evidence/candidate.json
+    if-no-files-found: warn
+```
+
+When the configuration is invalid, the upload warns about the missing file; the failed gate
+step remains failed. Suppose a separate baseline job in the same workflow uploaded
+a trusted single-check report as artifact `baseline`, named `gate.json`.
+In a later job that depends on both measurement jobs, with the CLI already installed:
+
+```yaml
+- uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+  with:
+    name: baseline
+    path: baseline
+- uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+  with:
+    name: candidate
+    path: candidate
+- run: http-release-gate compare baseline/gate.json candidate/candidate.json
+```
+
+Only single-check artifacts containing measurements can be compared. A missing
+artifact or report is not a passing comparison. No additional permissions are
+granted by the Action.
+
 ### Compatibility
 
 The [v1 JSON Schema](report-v1.schema.json) covers `--format json-v1` for single, comparison and suite runs. The checks array follows policy order, or baseline then candidate for comparisons. Times are milliseconds, percentages range from 0 to 100 and absent measurements are null. See [passing, blocked and skipped examples](../examples/reports). The default JSON output is separate and unchanged by this opt-in format.

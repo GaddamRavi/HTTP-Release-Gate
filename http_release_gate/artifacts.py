@@ -38,6 +38,13 @@ def versioned(report, args):
     return dict(result, kind="single", settings=settings, checks=[summary(report)])
 
 
+def write_versioned(filename, report, args):
+    """Save the stable summary without replacing existing evidence."""
+    data = json.dumps(versioned(report, args), sort_keys=True, allow_nan=False) + "\n"
+    with open(filename, "x", encoding="utf-8") as output:
+        output.write(data)
+
+
 def _unique(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):

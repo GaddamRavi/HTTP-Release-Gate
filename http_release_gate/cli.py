@@ -3,7 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import re
 from dataclasses import replace
-from .artifacts import compare_files, versioned
+from .artifacts import compare_files, versioned, write_versioned
 from .suite import assertion, integer, load_policy, write_junit
 from collections import Counter, deque
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
@@ -339,7 +339,7 @@ def gate_exit(decision: str, report_only: bool) -> int:
 
 
 def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    allowed = {"config", "format", "junit", "html", "https", "ca_file", "method",
+    allowed = {"config", "format", "junit", "html", "json_report", "https", "ca_file", "method",
                "interactive", "keep_alive", "report_only", "ignore_field"}
     disallowed = any(
         v is not None and v is not False and v != []
@@ -384,6 +384,7 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 file.write(html_suite_report(suite))
         except OSError as exc:
             parser.error(f"cannot write report: {exc}")
+    _save_json_report(args, parser, suite)
     if args.format == "markdown":
         print(markdown_suite_report(suite))
     elif args.format == "text" or (args.format is None and sys.stdout.isatty()):
@@ -410,6 +411,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-p95-increase-ms", type=int, help="allowed p95 increase over the baseline")
     parser.add_argument("--expect-status", help="comma-separated expected HTTP status codes (default 200)")
     parser.add_argument("--junit", metavar="FILE", help="write a new JUnit XML report")
+    parser.add_argument("--json-report", metavar="FILE", help="write a new json-v1 report, refusing to overwrite")
     parser.add_argument("--report-only", action="store_true",
                         help="warn and exit 0 for a block, retaining the decision and all errors")
     mode.add_argument("--port", type=int, help="port on 127.0.0.1")
@@ -451,6 +453,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _save_json_report(args, parser, report):
+    if args.json_report is not None:
+        try:
+            write_versioned(args.json_report, report, args)
+        except OSError:
+            parser.error("cannot create JSON report")
+
+
 def _emit_single_output(args: argparse.Namespace, parser: argparse.ArgumentParser, report: dict) -> None:
     if args.junit is not None:
         try:
@@ -464,6 +474,7 @@ def _emit_single_output(args: argparse.Namespace, parser: argparse.ArgumentParse
         except OSError as exc:
             parser.error(f"cannot write report: {exc}")
 
+    _save_json_report(args, parser, report)
     fmt = args.format or ("text" if sys.stdout.isatty() else "json")
     if fmt == "prometheus":
         print(prometheus(report))

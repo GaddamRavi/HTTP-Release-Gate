@@ -89,6 +89,49 @@ class StableTests(unittest.TestCase):
         self.assertFalse(self.config.exists())
 
     @patch("http_release_gate.cli.probe")
+    def test_openapi_tag_filter_precedes_route_limit(self, probe):
+        spec = self.folder / "openapi.json"
+        public_get = {"responses": {"200": {}}}
+        paths = {
+            "/first": {"get": dict(public_get, tags=["other", "catalog"])},
+            **{f"/misc-{i}": {"get": dict(public_get, tags=["Catalog"])} for i in range(19)},
+            "/second": {"get": dict(public_get, tags=["catalog"])},
+            "/private": {"get": dict(public_get, tags=["catalog"], security=[{"auth": []}])},
+        }
+        spec.write_text(json.dumps({"openapi": "3.1.0", "paths": paths}))
+        self.invoke("init", "--from-openapi", spec, "--output", self.config, code=2)
+        self.assertFalse(self.config.exists())
+        self.invoke("init", "--from-openapi", spec, "--include-tag", "catalog", "--output", self.config)
+        self.invoke("--validate-config", self.config)
+        _, rows = load_policy(self.config)
+        self.assertEqual([row.route for row in rows], ["/first", "/second"])
+        probe.assert_not_called()
+
+    @patch("http_release_gate.cli.probe")
+    def test_openapi_tag_filter_rejects_invalid_selection_without_writing(self, probe):
+        spec = self.folder / "openapi.json"
+        # A malformed scalar tags value must not be interpreted as a list.
+        paths = {f"/route-{i}": {"get": {"tags": ["catalog"], "responses": {"200": {}}}}
+                 for i in range(21)}
+        paths["/malformed"] = {"get": {"tags": "missing", "responses": {"200": {}}}}
+        spec.write_text(json.dumps({"openapi": "3.1.0", "paths": paths}))
+        for args in [
+            ("--include-tag", "catalog"),
+            ("--from-openapi", spec, "--include-tag", ""),
+            ("--from-openapi", spec, "--include-tag", "   "),
+            ("--from-openapi", spec, "--include-tag", "missing"),
+            ("--from-openapi", spec, "--include-tag", "catalog"),
+        ]:
+            with self.subTest(args=args):
+                self.invoke("init", *args, "--output", self.config, code=2)
+                self.assertFalse(self.config.exists())
+                self.config.write_text("original")
+                self.invoke("init", *args, "--output", self.config, code=2)
+                self.assertEqual(self.config.read_text(), "original")
+                self.config.unlink()
+        probe.assert_not_called()
+
+    @patch("http_release_gate.cli.probe")
     def test_offline_errors_are_safe_and_indexed(self, probe):
         report = self.folder / "report.html"
         for field in ["samples: private-value", "typo: private-value", "require-header: 'private-value:'"]:

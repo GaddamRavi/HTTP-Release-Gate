@@ -1,0 +1,9 @@
+repos:
+  - repo: local
+    hooks:
+      - id: validate-gate
+        name: Validate gate.yml offline
+        language: system
+        entry: http-release-gate --validate-config gate.yml
+        files: '^gate\.yml$'
+        pass_filenames: false

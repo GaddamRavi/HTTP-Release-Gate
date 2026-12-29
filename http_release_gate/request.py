@@ -12,6 +12,7 @@ from .shape import FIELD_TYPES, matches_field_type
 @dataclass(frozen=True)
 class Request:
     timeout_ms: int = 2000
+    deadline_ms: int | None = None
     expected: tuple = ()
     expected_statuses: tuple[int, ...] = (200,)
     min_items: int | None = None

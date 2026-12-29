@@ -58,6 +58,7 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For the inputs
 | `expect-status` | `200` | Comma-separated expected HTTP status codes (100–599). |
 | `ready-retries` | `0` | Retry readiness up to 30 times in two-route mode. Omit retries with `route` or `config`. |
 | `ready-retry-delay-ms` | `250` | Wait 50–5000 ms between readiness attempts. |
+| `deadline-ms` | Off | CLI only, with `route` and GET, without `keep-alive`. End each attempt after 1–3600000 ms in total. See [Limit a slow response](#limit-a-slow-response). |
 | `keep-alive` | Off | Reuse one TCP/TLS connection across sequential work samples. |
 | `samples` | 20 GET/HEAD, 1 POST | Send 1–100 requests in total. |
 | `concurrency` | 1 | Use 1–8 workers. Multiple workers need a single GET route. |
@@ -117,7 +118,17 @@ At least 49 of 50 requests must succeed and the 48th fastest request must comple
 3. Compare the exact success count against the configured minimum. Equality passes.
 4. Measure every work attempt from connection setup through completion, including failures. For an expected status this includes reading the body and any JSON validation. With the default connection settings, unexpected responses stop at the headers. Exclude readiness. Sort durations and take rank `ceil(0.95 × count)`. Below 20 samples this is the maximum. Compare before rounding. Equality passes.
 
-The default timeout is two seconds per blocking socket operation. Set a separate total job deadline. A small sequential sample can catch a regression but cannot establish long-term availability. See the [worked latency budget guide](latency-budget.md) for the effect of sample size and the limit boundary.
+The default timeout is two seconds per blocking socket operation. Bound a whole attempt with [`deadline-ms`](#limit-a-slow-response), and set a separate total job deadline. A small sequential sample can catch a regression but cannot establish long-term availability. See the [worked latency budget guide](latency-budget.md) for the effect of sample size and the limit boundary.
+
+## Limit a slow response
+
+A service that sends a few bytes every second never reaches `timeout-ms`, which restarts with each socket operation. `--deadline-ms` bounds the whole attempt by the clock, from connection setup through the TLS handshake and the headers to the last byte of the body.
+
+```sh
+http-release-gate --port 8001 --route /products --timeout-ms 2000 --deadline-ms 3000
+```
+
+An attempt that runs out of time closes its connection and is a failed `deadline_exceeded`. Its full duration counts in p95 and it is never retried. The socket timeout still applies: a silent service fails with `transport_error` after `timeout-ms` if that comes first. Each sample has a deadline of its own, with several workers too. Reports show the limit and no response data.
 
 ## Exit codes and reports
 

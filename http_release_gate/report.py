@@ -18,6 +18,7 @@ _HINTS = {
     "not_an_array": "Expected a JSON array. Check the field type.",
     "truncated_body": "Incomplete response. Check the server and Content-Length.",
     "body_too_large": "Response exceeded the size limit. Check pagination.",
+    "deadline_exceeded": "Attempt exceeded its deadline. Check for slow headers or a trickling body.",
     "transport_error": "Connection failed. Check service startup, TLS and timeouts.",
 }
 

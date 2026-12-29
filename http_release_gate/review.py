@@ -619,6 +619,55 @@ def markdown(result):
     return "\n\n".join(parts)
 
 
+def case(row):
+    return {
+        "change": row["change"],
+        "base": row["base"],
+        "proposed": row["proposed"],
+        "restorations": row["single_restorations_that_block_this_example"],
+    }
+
+
+def finding(row):
+    """One endpoint of the versioned report. Every field is always there."""
+    recorded = {"check": row.get("check")} | case(row["observed"]) if "observed" in row else None
+    synthetic = [
+        {
+            "kind": "sequence",
+            "runs": [{"latency_ms": value, "requests": count} for value, count in example["runs"]],
+            "failed_ranges": [{"first": first, "last": last} for first, last in example["failed_ranges"]],
+        }
+        | case(example)
+        for example in row.get("examples", {}).values()
+    ]
+    synthetic += [
+        {"kind": "response", "setting": example["check"], "status": example["status"]} | case(example)
+        for example in row.get("response_examples", [])
+    ]
+    return {
+        "match": row["match"],
+        "base_position": row["base"],
+        "proposed_position": row["proposed"],
+        "name": row.get("name"),
+        "review": row.get("review"),
+        "recorded": recorded,
+        "synthetic": synthetic,
+    }
+
+
+def versioned(result, entry):
+    """The report that docs/policy-review-v1.schema.json describes. `entry` places a pair without a list of endpoints."""
+    return {
+        "schema_version": 1,
+        "engine": result["engine"],
+        "review": result["review"],
+        "authorizes_deployment": False,
+        "findings": [
+            finding(row) for row in result.get("endpoints") or [{"match": "MATCHED"} | entry | result]
+        ],
+    }
+
+
 MISMATCH = "the evidence, the check or the count does not match the manifest; no rule was applied"
 INVALID = (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError)
 
@@ -695,7 +744,9 @@ def main(argv=None):
     output = p.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true")
     output.add_argument("--markdown", action="store_true", help="Print a summary for a CI job page")
+    output.add_argument("--format", choices=["json-v1"], help="Print the versioned JSON report")
     args = p.parse_args(argv)
+    entry = {"base": 1, "proposed": 1}
     try:
         manifest = expected_manifest(args)
         if args.mode == "demo":
@@ -706,7 +757,8 @@ def main(argv=None):
             p.error("supply base and proposed policy files")
         elif args.mode == "gate":
             require(args.evidence is None and args.count is None)
-            result = review_suite(native_suite(*args.policies))
+            matches = native_suite(*args.policies)
+            entry, result = matches[0][0], review_suite(matches)
         else:
             old, new = [k6(read_config(file), args.count) for file in args.policies]
         if args.mode != "gate":
@@ -719,6 +771,8 @@ def main(argv=None):
         p.error("unsupported policy, invalid manifest or invalid/incomplete evidence; review manually (see README)")
     if args.json:
         print(json.dumps(result, allow_nan=False, indent=2))
+    elif args.format:
+        print(json.dumps(versioned(result, entry), allow_nan=False, indent=2))
     elif args.markdown:
         print(markdown(result))
     else:

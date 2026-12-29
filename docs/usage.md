@@ -307,6 +307,25 @@ docker run --rm --network container:my-test-app http-release-gate:local --port 8
 
 Use the running application container’s name and internal port. The checker shares its network namespace. Starting the image without a target exits 2.
 
+### Check the image's SBOM
+
+The [publishing workflow](../.github/workflows/docker-hub.yml) lists what the image holds in an SPDX 2.3 JSON file. It keeps the file and the exact image as the artifact `image-sbom` of its run. Image 1.1.0 was first published before this step existed.
+
+Download the artifact of a run and check both files from a checkout, without a network or credentials:
+
+```sh
+gh run download RUN_ID --repo ppsudipta/HTTP-Release-Gate --name image-sbom --dir image
+python3 tools/verify_sbom.py image/image.tar image/image.spdx.json --revision "$(git rev-parse 'v1.1.0^{commit}')"
+```
+
+It prints the digest of the image. Exit 1 means that the SBOM describes another digest, or that the image is labelled with another commit. Exit 2 means that a file could not be used. The digest covers the image's `org.opencontainers.image.revision` label, so it ties the SBOM to the commit too. Compare it with the digest that the registry serves:
+
+```sh
+docker buildx imagetools inspect ppsudipta/http-release-gate:1.1.0
+```
+
+The list comes from [Syft](https://github.com/anchore/syft) 1.58.0. The workflow downloads that release from GitHub and checks it against the SHA-256 from the release's signed checksum file. The SBOM itself is not signed: it is as trustworthy as the run you download it from.
+
 ## Check multiple endpoints
 
 Use a single YAML file for up to 20 GET routes on one loopback port. The [sample policy](../examples/gate.yml) checks products and the API version. From a checkout, start `python3 tools/ci_service.py` in one terminal. Run these commands in a second terminal.

@@ -946,6 +946,27 @@ def evaluate(argv):
     return int(blocked)
 
 
+def inventory_coverage(p, args):
+    """An inventory and a native policy. Nothing is measured, so no option for evidence applies."""
+    from http_release_gate.coverage import coverage, markdown_coverage, show_coverage
+
+    try:
+        require(len(args.policies) == 2 and not args.group and not args.json)
+        require({args.count, args.evidence, args.manifest, args.check} == {None})
+        result = coverage(*args.policies)
+    except ImportError:
+        p.error("coverage mode needs the HTTP Release Gate package with YAML support")
+    except INVALID:
+        p.error("invalid inventory or policy; nothing was compared (see docs/policy-review.md)")
+    if args.format:
+        print(json.dumps(result, allow_nan=False, indent=2))
+    elif args.markdown:
+        print(markdown_coverage(result))
+    else:
+        show_coverage(result)
+    return int(result["review"] != "COVERED")
+
+
 def replay_history(p, args):
     """The two modes that read a history of recorded runs. Unlike in the others, exit 2 can come with a report."""
     from http_release_gate.history import markdown_history, replay, show_history
@@ -974,7 +995,7 @@ def replay_history(p, args):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="http-release-gate review", description=__doc__, allow_abbrev=False)
-    p.add_argument("mode", choices=["demo", "k6", "gate", "history", "mutations"])
+    p.add_argument("mode", choices=["demo", "k6", "gate", "history", "mutations", "coverage"])
     p.add_argument("policies", nargs="*", type=Path)
     p.add_argument("--count", type=int, help="Expected k6 HTTP sample count (1..10000)")
     p.add_argument("--evidence", type=Path, help="k6 granular JSON output, one complete run (history: a folder)")
@@ -985,6 +1006,8 @@ def main(argv=None):
     output.add_argument("--markdown", action="store_true", help="Print a summary for a CI job page")
     output.add_argument("--format", choices=["json-v1"], help="Print the versioned JSON report")
     args = p.parse_args(argv)
+    if args.mode == "coverage":
+        return inventory_coverage(p, args)
     if args.mode in ("history", "mutations"):
         return replay_history(p, args)
     entry = {"base": 1, "proposed": 1}

@@ -41,6 +41,7 @@ Omit `--evidence` for synthetic examples alone. With `--json`, the optional `obs
 | `review` compares two policies | No relaxation found | Newly accepted recorded or synthetic case | Invalid or unsupported input |
 | `review history` compares them on [several recorded runs](#replay-a-policy-on-earlier-releases) | No run newly accepted | At least one run newly accepted | Invalid input, or a run that cannot be compared |
 | `review mutations` weakens [one limit at a time](#find-limits-that-your-runs-do-not-test) | A recorded run notices each | At least one goes unnoticed | Invalid input, or a run that cannot be read |
+| `review coverage` compares a native policy with [an inventory](#compare-a-policy-with-an-inventory) | Every requirement is configured | At least one is not | Invalid input |
 | `evaluate` applies one policy to saved evidence | PASS | BLOCK | Invalid input or report error |
 
 **Never use a successful review to approve a deployment.** The search tries selected boundary values, slow request counts and failure counts. It can miss cases and cannot prove equivalence. An intentional relaxation may be reasonable. Ask the reviewer to assess the concrete example, using the [reviewer checklist](#reviewer-checklist-for-an-intentional-relaxation) below. Keep the actual tests and release checks.
@@ -309,6 +310,51 @@ Endpoint 3 of the proposed policy | ADDED | nothing to compare it with
 - A changed port or `readiness` section, a changed timeout of a matched endpoint or an unsupported field in any endpoint exits 2 for the whole policy. There is no partial report.
 - With `--json`, the results are in `endpoints` instead of `examples` and `response_examples` at the top level. An entry has the positions `base` and `proposed`, counted from 1 or `null`, the `name` if there is one, and `match`: `MATCHED`, `REMOVED` or `ADDED`. A matched one also has its own `review` and examples. A route is never printed. Two policies with one endpoint each keep the format above.
 
+## Compare a policy with an inventory
+
+A policy can be valid and still leave out an endpoint that the team expects. `review coverage` compares what a native policy configures with a list that the team keeps apart from it:
+
+```yaml
+version: 1
+endpoints:
+  - id: checkout
+    requires: [max-p95-ms, max-p99-ms]
+  - id: search
+    requires: [error-budget, require-key]
+  - id: payment
+    requires: [expect-status, error-budget]
+```
+
+```sh
+http-release-gate review coverage examples/policy-review/inventory.yml examples/policy-review/suite.yml
+```
+
+```text
+GAPS_FOUND | 3 of 6 required checks configured, 3 missing, 0 unsupported
+
+checkout | COVERED | every required check is configured
+  COVERED     max-p95-ms
+  COVERED     max-p99-ms
+search | PARTIAL | the policy has the endpoint, but not every required check
+  COVERED     error-budget
+  MISSING     require-key
+payment | MISSING | the policy has no endpoint with this name
+  MISSING     expect-status
+  MISSING     error-budget
+
+Endpoints that the inventory does not have: 1 without a name.
+```
+
+- **The `id`** is the `name` of an endpoint in the policy, with up to 64 letters, digits, `.`, `_` and `-`. Routes are not compared or printed. When several endpoints of the policy have that name, the entry is `AMBIGUOUS` and nothing of it is covered.
+- **Requirements** are `expect-status`, `expect-content-type`, `require-header`, `require-key`, `expect-json`, `expect-type`, `min-items`, `max-items`, `max-p95-ms`, `max-p99-ms` and `error-budget`, which `min-pct` or `max-error-pct` meets. Any other name is `UNSUPPORTED`: it stays in the total and is never covered.
+- **Only what the policy writes down counts.** A live check wants status 200 and 95 % success by itself, but a missing `expect-status` or `error-budget` is still reported, since nobody chose the value. The value itself is not judged.
+- **The count** is the covered requirements out of all in the inventory. A configured check is no proof that it detects anything: that needs measurements, as in [the mutations of a k6 policy](#find-limits-that-your-runs-do-not-test).
+- **Extra endpoints** of the policy are listed and do not change the exit code. The order of the endpoints in the policy changes nothing.
+- **Exit codes:** 0 when everything is covered, 1 when something is not, 2 for an invalid inventory or policy. An `id` or a requirement that is listed twice is invalid. An inventory has at most 100 endpoints with 20 requirements each and 64 KiB.
+- `--markdown` prints a summary for a job page, and `--format json-v1` a report with a [JSON Schema](policy-coverage-v1.schema.json).
+
+[This example workflow](../examples/github-policy-coverage.yml) checks a pull request that changes `gate.yml`. The inventory comes from the base commit. It needs the proposed v1.2.0 release too.
+
 ## Show the result on a CI job page
 
 `--markdown` prints the same result as a summary for a job page, in place of `--json`:
@@ -346,7 +392,7 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 
 Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work includes [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158) and [environment comparisons](https://github.com/ppsudipta/HTTP-Release-Gate/issues/160).
 
-Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161), [audit records](https://github.com/ppsudipta/HTTP-Release-Gate/issues/162), [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) and [structural coverage](https://github.com/ppsudipta/HTTP-Release-Gate/issues/164) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
+Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161), [audit records](https://github.com/ppsudipta/HTTP-Release-Gate/issues/162) and [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
 
 ## Read the result in another tool
 

@@ -42,6 +42,7 @@ Omit `--evidence` for synthetic examples alone. With `--json`, the optional `obs
 | `review history` compares them on [several recorded runs](#replay-a-policy-on-earlier-releases) | No run newly accepted | At least one run newly accepted | Invalid input, or a run that cannot be compared |
 | `review mutations` weakens [one limit at a time](#find-limits-that-your-runs-do-not-test) | A recorded run notices each | At least one goes unnoticed | Invalid input, or a run that cannot be read |
 | `review coverage` compares a native policy with [an inventory](#compare-a-policy-with-an-inventory) | Every requirement is configured | At least one is not | Invalid input |
+| `review environments` compares the native policies of [several environments](#compare-the-policies-of-several-environments) | No open difference | At least one that is not documented | Invalid input |
 | `evaluate` applies one policy to saved evidence | PASS | BLOCK | Invalid input or report error |
 
 **Never use a successful review to approve a deployment.** The search tries selected boundary values, slow request counts and failure counts. It can miss cases and cannot prove equivalence. An intentional relaxation may be reasonable. Ask the reviewer to assess the concrete example, using the [reviewer checklist](#reviewer-checklist-for-an-intentional-relaxation) below. Keep the actual tests and release checks.
@@ -355,6 +356,60 @@ Endpoints that the inventory does not have: 1 without a name.
 
 [This example workflow](../examples/github-policy-coverage.yml) checks a pull request that changes `gate.yml`. The inventory comes from the base commit. It needs the proposed v1.2.0 release too.
 
+## Compare the policies of several environments
+
+Teams often keep one policy for each environment. `review environments` shows where they differ, so that a missing check or an unintended limit is noticed before a policy is promoted:
+
+```sh
+d=examples/policy-review/environments
+http-release-gate review environments development=$d/development.yml staging=$d/staging.yml production=$d/production.yml --differences $d/differences.yml
+```
+
+```text
+OPEN_DIFFERENCES | 7 checks in 3 environments: 2 same, 3 different, 1 missing, 1 incompatible | 1 documented, 4 open
+
+checkout
+  check       result     development  staging  production  strictest
+  route       same       value 1      value 1  value 1     -
+  max-p95-ms  different  300          300      250         production
+  max-p99-ms  missing    500          500      absent      development, staging
+
+search
+  check        result                     development  staging  production  strictest
+  route        same                       value 1      value 1  value 1     -
+  max-p95-ms   different, documented (1)  800          300      300         staging, production
+  require-key  different                  value 1      value 1  value 2     -
+  min-items    incompatible               1            1        1           -
+```
+
+- **Selection:** each environment is a `NAME=FILE` argument, two to ten of them. No file is found by its name, and no environment is contacted.
+- **Identity:** endpoints are matched by their `name`. Each needs one of up to 64 letters, digits, `.`, `_` and `-` that is unique in its file; otherwise the comparison ends with exit 2. An endpoint that some environments do not have is one line, `endpoint`, and the others are still compared.
+- **Values** are what a live check applies. A default is marked as one, and a check that no environment writes down is left out. `min-pct: 99` equals `max-error-pct: 1`: both are an `error-budget` of 1%. `port` and `readiness` are not compared.
+- **Results:** `same`, `different`, `missing` where an environment with the endpoint has no such check, and `incompatible` for `expect-type`, `min-items`, `max-items` or `expect-json` on different values of `require-key`, whose numbers mean different things.
+- **Direction:** there is none. No environment is the reference, and the order of the arguments changes only the order of the columns. `strictest` names the environments with the lowest `error-budget`, `timeout-ms`, `max-p95-ms`, `max-p99-ms` or `max-items`, the highest `min-items`, or the statuses that all the others allow too. It never says which environment should be the strictest.
+- **Privacy:** limits, sample counts and statuses are printed. Routes, keys, headers, content types, types and JSON values can be private, so a report only says which environments agree: those with the same `value 1`.
+
+### Write down an intended difference
+
+```yaml
+version: 1
+differences:
+  - id: search
+    check: max-p95-ms
+    environment: development
+    value: 800
+    reason: The development database is small and has no cache
+```
+
+- An entry holds the `value` that its environment has now. When it changes, the difference is open again: an intended 800 ms that becomes 8000 ms is a finding.
+- A difference is documented when all environments without a matching entry agree. If staging and production differ too, the entry above is not enough.
+- `check` is a name from the first column. `value` is written as in the policy, with the percentage of allowed failures for `error-budget` and `null` for a check that is absent. For `endpoint` it is `present` or `null`.
+- Entries that match nothing are listed by their number and change nothing else, so one list serves comparisons of any two environments. The report never prints a `reason`.
+
+**Exit codes:** 0 when every difference is documented or there is none, 1 when one is open, 2 for an invalid selection, policy or list. A policy has at most 20 endpoints and 64 KiB, the list 200 entries and 64 KiB. `--markdown` prints a summary for a job page without the checks that are the same, and `--format json-v1` a report with a [JSON Schema](policy-environments-v1.schema.json).
+
+This is a comparison of files. It does not decide on a promotion: keep the gate that runs against each environment.
+
 ## Show the result on a CI job page
 
 `--markdown` prints the same result as a summary for a job page, in place of `--json`:
@@ -390,7 +445,7 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 
 ## Planned policy intelligence features (not implemented)
 
-Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work includes [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158) and [environment comparisons](https://github.com/ppsudipta/HTTP-Release-Gate/issues/160).
+Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work includes [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158).
 
 Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161), [audit records](https://github.com/ppsudipta/HTTP-Release-Gate/issues/162) and [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
 

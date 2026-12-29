@@ -967,6 +967,30 @@ def inventory_coverage(p, args):
     return int(result["review"] != "COVERED")
 
 
+def compare_environments(p, args):
+    """The native policies of named environments. Nothing is measured, so no option for evidence applies."""
+    from http_release_gate.environments import compare, markdown_environments, show_environments
+
+    try:
+        require(not args.group and not args.json)
+        require({args.count, args.evidence, args.manifest, args.check} == {None})
+        result = compare(args.policies, args.differences)
+    except ImportError:
+        p.error("environments mode needs the HTTP Release Gate package with YAML support")
+    except INVALID:
+        p.error(
+            "invalid NAME=FILE selection, policy or list of differences; nothing was compared. Each endpoint needs a "
+            "unique name of letters, digits, '.', '_' and '-' (see docs/policy-review.md)"
+        )
+    if args.format:
+        print(json.dumps(result, allow_nan=False, indent=2))
+    elif args.markdown:
+        print(markdown_environments(result))
+    else:
+        show_environments(result)
+    return int(result["review"] == "OPEN_DIFFERENCES")
+
+
 def replay_history(p, args):
     """The two modes that read a history of recorded runs. Unlike in the others, exit 2 can come with a report."""
     from http_release_gate.history import markdown_history, replay, show_history
@@ -995,17 +1019,22 @@ def replay_history(p, args):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="http-release-gate review", description=__doc__, allow_abbrev=False)
-    p.add_argument("mode", choices=["demo", "k6", "gate", "history", "mutations", "coverage"])
-    p.add_argument("policies", nargs="*", type=Path)
+    p.add_argument("mode", choices=["demo", "k6", "gate", "history", "mutations", "coverage", "environments"])
+    p.add_argument("policies", nargs="*", type=Path, help="Files, or NAME=FILE for each of the environments")
     p.add_argument("--count", type=int, help="Expected k6 HTTP sample count (1..10000)")
     p.add_argument("--evidence", type=Path, help="k6 granular JSON output, one complete run (history: a folder)")
     group_option(p)
     manifest_options(p)
+    p.add_argument("--differences", type=Path, help="YAML list of the intended differences between the environments")
     output = p.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true")
     output.add_argument("--markdown", action="store_true", help="Print a summary for a CI job page")
     output.add_argument("--format", choices=["json-v1"], help="Print the versioned JSON report")
     args = p.parse_args(argv)
+    if args.mode == "environments":
+        return compare_environments(p, args)
+    if args.differences is not None:
+        p.error("--differences belongs to the mode environments")
     if args.mode == "coverage":
         return inventory_coverage(p, args)
     if args.mode in ("history", "mutations"):

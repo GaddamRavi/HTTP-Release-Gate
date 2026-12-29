@@ -2,7 +2,7 @@
 
 Start with the [offline checkout example](../docs/policy-review.md) for k6 replay and native YAML policy review.
 
-For GitHub Actions, copy [this complete workflow](github-actions.yml). To review a change of the policy itself in a pull request, add [this one](github-policy-review.yml). To reproduce a latency failure locally, try the [Node.js example](node/README.md).
+For GitHub Actions, copy [this complete workflow](github-actions.yml). To review a change of the policy itself in a pull request, see [this example](github-policy-review.yml), which expects the proposed v1.2.0 release with `--markdown`; wait until that release is published before copying it. The fixed v1.1.0 offline GitLab example is described below. To reproduce a latency failure locally, try the [Node.js example](node/README.md).
 
 For GitLab and Jenkins, download the [standalone Python app](https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v1.1.0) and verify it against SHA256SUMS. Place it at the workspace root. Start your candidate **in the same runner network namespace** and wait for startup before invoking the gate. Adapt the port, safe GET routes and limits to your service. Both examples block promotion on a failed check and retain the HTML and JSON reports.
 
@@ -34,6 +34,10 @@ http-release-gate review gate "$d/base.yml" "$d/base.yml" --json
 ```
 
 A test runs the script of the job in a temporary Git repository. It does not replace a pipeline of your own project: this repository has no GitLab CI.
+
+## Share an example from your CI workflow
+
+Tried HTTP Release Gate? Contribute a [sanitized screenshot or reproducible CI result](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166). State the version, observed and expected decision, and whether this is a local fixture or an authorized project. Only share material you have permission to publish; exclude credentials, private URLs and raw production evidence. Proposed governance integrations are listed in the [roadmap](../ROADMAP.md#planned-feature-backlog), not in the live examples.
 
 ## Check a Kubernetes deployment
 

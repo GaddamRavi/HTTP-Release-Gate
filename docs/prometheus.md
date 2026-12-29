@@ -32,4 +32,30 @@ Import [grafana.json](../monitoring/grafana.json) into Grafana. Select the Prome
 
 The graph shows snapshots as scraped, so it can miss checks that overwrite one another between scrapes. A last-known pass can be stale. Check the age with `time() - release_check_timestamp_seconds` and set a freshness policy suitable for your release frequency. Use CI reports for individual release history. The checker never connects to Grafana or Prometheus itself.
 
+## Check a YAML suite
+
+A suite exports one snapshot with an overall decision and three gauges for each endpoint. Publish it with the script above, with the gate's own command replaced.
+
+```sh
+python3 -m http_release_gate --config gate.yml --format prometheus
+```
+
+| Metric | Unit | Meaning |
+| --- | --- | --- |
+| `release_check_passed` | 0 or 1 | The overall decision. An alert on this metric covers single checks and suites. |
+| `release_check_endpoint_passed{endpoint="N"}` | 0 or 1 | The decision for one endpoint |
+| `release_check_endpoint_success_ratio{endpoint="N"}` | 0 to 1 | Fraction of its requests that passed |
+| `release_check_endpoint_p95_seconds{endpoint="N"}` | Seconds | Its nearest-rank p95 |
+| `release_check_timestamp_seconds` | Seconds | Unix time when the check finished |
+
+`N` is the position in the policy, from 1 to 20. It is the only label: routes, query strings, endpoint names, expected values and failure messages stay out. This query shows the endpoints that block, for the instance `build-runner:9100`:
+
+```promql
+release_check_endpoint_passed{instance="build-runner:9100"} == 0
+```
+
+A position means another route once the policy is reordered. Add new endpoints at the end, and read a graph over time only as far back as the last change of the order. A table of the current values is always right for the current policy. Suites have no readiness probe, so `release_check_ready` and the other metrics of a single check are absent.
+
+## Compatibility
+
 For single-route checks the readiness gauge is NaN because the probe was skipped. Existing metric names keep the `release_check_` prefix for compatibility.

@@ -70,7 +70,7 @@ endpoints:
         self.config.write_text("port: 8001\nendpoints: [{route: /work}]")
         with patch("http_release_gate.cli.probe") as probe:
             for opts in [("--min-pct", "99"), ("--auth-env", "TOKEN"), ("--method", "POST"),
-                         ("--route", "/other"), ("--format", "prometheus")]:
+                         ("--route", "/other")]:
                 self.assertEqual(self.invoke("--config", str(self.config), *opts)[0], 2)
             probe.assert_not_called()
 

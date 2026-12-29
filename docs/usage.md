@@ -49,6 +49,7 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For the inputs
 | `route` | Off | Sample just this path. The report shows readiness as skipped. |
 | `ready`, `work` | `/ready`, `/work` | Without `route`, check readiness once before sampling a different path. |
 | `require-key` | Off | Require this top-level or dot-separated nested key in a JSON object. |
+| `json-pointer` | Off | CLI only, with `route`. Require this [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) path, which can go through arrays. |
 | `expect-type` | Off | Require the selected field to have the given JSON type, regardless of its value. |
 | `min-items`, `max-items` | Off | Require the `require-key` JSON array to have at least / at most N items (whole numbers, 0 or more). |
 | `expect-content-type` | Off | Match the media type case-insensitively, ignoring parameters such as charset. |
@@ -315,6 +316,14 @@ http-release-gate --port 18887 --route /version --require-key version \
 ```
 
 Use a JSON scalar after `--expect-json`. The value and type must match. A missing key returns `missing_key`, and a different value returns `value_mismatch`. In YAML put the JSON literal inside a string, such as `'true'`, `'null'`, `'2'` or `'"ready"'`. Use only non-sensitive test assertions. A bare NaN or infinity in a checked JSON response is invalid.
+
+To check a value inside an array, use a JSON Pointer with a single `--route` instead of `--require-key`:
+
+```sh
+http-release-gate --port 8001 --route /products --json-pointer /items/0/state --expect-json '"ready"'
+```
+
+For a local fixture returning `{"items":[{"state":"stale"}]}`, this blocks with `value_mismatch`. A path that does not exist, such as an index past the end, is `missing_key`. A present null is a value and matches `--expect-json null`. Write `~1` for a slash and `~0` for a tilde inside a name. Without `--expect-json` the path only has to exist. Neither the pointer nor the value appears in reports.
 
 When a value changes between requests, check its type instead of its exact value:
 

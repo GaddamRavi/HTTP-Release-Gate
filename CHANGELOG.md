@@ -7,6 +7,7 @@ Notable changes to HTTP Release Gate.
 - Add opt-in `--deadline-ms` for a single GET route: end each attempt after this many milliseconds in total, however often a slow response sends a few bytes. An expired attempt is `deadline_exceeded`, counts with its full duration and is not retried.
 - Export Prometheus metrics for a YAML suite with `--config gate.yml --format prometheus`: the overall decision, and the decision, success rate and p95 of each endpoint by its position in the policy. The metrics of a single check are unchanged.
 - Add opt-in `--stop-when-impossible`: stop scheduling samples once `--min-pct` is mathematically unreachable, drain in-flight attempts, and report requested/completed/skipped counts with partial statistics. Not available with p95, p99, error-budget or baseline checks.
+- Add a [JSON Schema for `gate.yml`](docs/usage.md#editor-completion-and-validation) so editors can suggest keys and flag mistakes. Tests hold it to the parser.
 
 ## [1.1.0] - 2026-12-29
 

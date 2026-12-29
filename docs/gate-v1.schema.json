@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate policy v1",
+  "description": "A policy for http-release-gate --config. Run --validate-config too: a few rules are checked only there.",
+  "type": "object",
+  "required": [
+    "port",
+    "endpoints"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "port": {
+      "description": "Loopback port of the service.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "timeout-ms": {
+      "description": "Socket timeout in milliseconds for every endpoint that does not set its own.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60000,
+      "default": 2000
+    },
+    "endpoints": {
+      "description": "GET routes to check, 1 to 20.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/endpoint"
+      }
+    }
+  },
+  "$defs": {
+    "endpoint": {
+      "type": "object",
+      "required": [
+        "route"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Label for reports, up to 64 printable ASCII characters.",
+          "type": "string",
+          "pattern": "^[ -~]{1,64}$"
+        },
+        "route": {
+          "description": "Path to request, such as /products?limit=5. Printable ASCII with valid URL encoding; no spaces, fragments or backslashes.",
+          "type": "string",
+          "pattern": "^/(?!/)(?:[!\"$&-\\[\\]-~]|%[0-9A-Fa-f]{2})*$"
+        },
+        "samples": {
+          "description": "Number of requests to send.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "min-pct": {
+          "description": "Lowest success rate that passes, in percent. Cannot be combined with max-error-pct.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 95
+        },
+        "max-p95-ms": {
+          "description": "Highest p95 latency that passes, in milliseconds.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600000
+        },
+        "max-p99-ms": {
+          "description": "Highest p99 latency that passes, in milliseconds.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600000
+        },
+        "max-error-pct": {
+          "description": "Highest error rate that passes, in percent, with at most two decimal places. Cannot be combined with min-pct.",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 99.99
+            },
+            {
+              "type": "string",
+              "pattern": "^0?[0-9]{1,2}(?:\\.[0-9]{1,2})?$"
+            }
+          ]
+        },
+        "timeout-ms": {
+          "description": "Socket timeout for this endpoint in milliseconds, instead of the policy's.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000
+        },
+        "require-key": {
+          "description": "JSON field that must be present. Use dots for nested fields, such as data.products.",
+          "type": "string",
+          "minLength": 1
+        },
+        "expect-json": {
+          "description": "JSON scalar that the field in require-key must equal, in quotes: '2', 'true' or '\"ready\"'.",
+          "type": "string",
+          "pattern": "^[ \\t\\r\\n]*(?:null|true|false|-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4}))*\")[ \\t\\r\\n]*$"
+        },
+        "expect-type": {
+          "description": "JSON type that the field in require-key must have.",
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "null",
+            "object",
+            "array"
+          ]
+        },
+        "expect-status": {
+          "description": "Status code that counts as success, or a list of 1 to 10.",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              }
+            }
+          ],
+          "default": 200
+        },
+        "min-items": {
+          "description": "Fewest items in the array named by require-key.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "max-items": {
+          "description": "Most items in the array named by require-key.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "expect-content-type": {
+          "description": "Media type of the response, such as application/json.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+/[A-Za-z0-9!#$%&'*+.^_`|~-]+$"
+        },
+        "require-header": {
+          "description": "Name of a header the response must have.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+$"
+        }
+      },
+      "dependentRequired": {
+        "expect-json": [
+          "require-key"
+        ],
+        "expect-type": [
+          "require-key"
+        ]
+      },
+      "dependentSchemas": {
+        "min-items": {
+          "required": [
+            "require-key"
+          ],
+          "properties": {
+            "expect-type": {
+              "const": "array"
+            }
+          },
+          "not": {
+            "required": [
+              "expect-json"
+            ]
+          }
+        },
+        "max-items": {
+          "required": [
+            "require-key"
+          ],
+          "properties": {
+            "expect-type": {
+              "const": "array"
+            }
+          },
+          "not": {
+            "required": [
+              "expect-json"
+            ]
+          }
+        }
+      },
+      "not": {
+        "required": [
+          "min-pct",
+          "max-error-pct"
+        ]
+      }
+    }
+  }
+}

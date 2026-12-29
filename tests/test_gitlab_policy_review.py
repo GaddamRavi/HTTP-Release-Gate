@@ -84,9 +84,9 @@ class GitLabPolicyReview(unittest.TestCase):
                 self.assertNotIn("checkout", report)
 
     def test_what_cannot_be_reviewed_is_no_finding(self):
-        secret = self.repo.parent / "secret"
-        secret.write_text(WEAKER)
-        for base, proposed in ((BASE, "port: HIDDEN\n"), (BASE, None), (None, BASE), (BASE, secret)):
+        outside = self.repo.parent / "outside.yml"
+        outside.write_text(WEAKER)
+        for base, proposed in ((BASE, "port: HIDDEN\n"), (BASE, None), (None, BASE), (BASE, outside)):
             with self.subTest(base=base, proposed=proposed):
                 status, report, log = self.review(base, proposed)
                 self.assertGreater(status, 1)

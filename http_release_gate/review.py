@@ -1,6 +1,7 @@
 """Compare two release policies offline and show examples of changed decisions."""
 
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -16,6 +17,7 @@ from xml.etree import ElementTree as ET
 DURATION, FAILED = "http_req_duration", "http_req_failed"
 POINTS = {DURATION: "trend", FAILED: "rate"}
 MAX_MS = 3600000
+MAX_EVIDENCE = 32 * 1024**2
 
 
 def require(ok):
@@ -50,6 +52,25 @@ def read_config(path):
         raw = f.read(65537)
     require(len(raw) <= 65536)
     return decode(raw)
+
+
+class Mismatch(ValueError):
+    pass
+
+
+def read_manifest(path, check, count):
+    """What a trusted job says about one evidence file. It detects a mix-up and authenticates nothing by itself."""
+    with open(path, "rb") as f:
+        raw = f.read(4097)
+    require(len(raw) <= 4096)
+    m = decode(raw)
+    require(set(m) == {"version", "check", "count", "sha256"})
+    require(type(m["version"]) is int and m["version"] == 1 and type(m["count"]) is int)
+    require(type(m["check"]) is str and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", m["check"]))
+    require(type(m["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", m["sha256"]))
+    if (m["check"], m["count"]) != (check, count):
+        raise Mismatch
+    return m
 
 
 @dataclass(frozen=True)
@@ -176,17 +197,28 @@ def native_suite(base, head):
     return matches
 
 
-def observations(path, n):
+def verified(f, manifest):
+    """The whole file from memory, once its bytes match. The bytes that are parsed are the bytes that were hashed."""
+    raw = f.read(MAX_EVIDENCE + 1)
+    require(len(raw) <= MAX_EVIDENCE)
+    if hashlib.sha256(raw).hexdigest() != manifest["sha256"]:
+        raise Mismatch
+    return io.BytesIO(raw)
+
+
+def observations(path, n, manifest=None):
     """Consume a bounded set of matching k6 HTTP points. Never print raw evidence."""
     metrics, points = set(), {key: {} for key in POINTS}
     size = 0
     with open(path, "rb") as f:
+        if manifest is not None:
+            f = verified(f, manifest)
         while True:
             line = f.readline(65537)
             if not line:
                 break
             size += len(line)
-            require(len(line) <= 65536 and size <= 32 * 1024**2)
+            require(len(line) <= 65536 and size <= MAX_EVIDENCE)
             obj = decode(line)
             kind, key, data = obj["type"], obj["metric"], obj["data"]
             require(type(key) is str and key and type(data) is dict and kind in {"Metric", "Point"})
@@ -420,12 +452,14 @@ def response_examples(before, after):
                 break
 
 
-def review(before, after, evidence=None):
+def review(before, after, evidence=None, manifest=None):
     require(before.engine == after.engine)
     results = {"engine": before.engine, "examples": {}}
     if evidence is not None:
         require(before.engine == "k6" and before.count == after.count)
-        results["observed"] = pair(before, after, *observations(evidence, before.count))
+        if manifest is not None:
+            results["check"] = manifest["check"]
+        results["observed"] = pair(before, after, *observations(evidence, before.count, manifest))
     for values, bad, late, label in synthetic(before, after):
         row = pair(before, after, values, bad, late)
         change = row["change"]
@@ -483,7 +517,8 @@ def show(record):
 
 def show_result(result):
     if "observed" in result:
-        print("Recorded data | " + result["observed"]["change"])
+        check = f" | {result['check']}" if "check" in result else ""
+        print("Recorded data | " + result["observed"]["change"] + check)
         show(result["observed"])
     for change, row in result["examples"].items():
         print("Synthetic example | " + change + " | " + row["sequence"])
@@ -507,7 +542,23 @@ def show_endpoint(row):
         show_result(row)
 
 
+MISMATCH = "the evidence, the check or the count does not match the manifest; no rule was applied"
 INVALID = (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError)
+
+
+def manifest_options(parser):
+    parser.add_argument(
+        "--manifest", type=Path, help="JSON manifest of the evidence, from a trusted job (needs --check)"
+    )
+    parser.add_argument("--check", metavar="ID", help="The check that the manifest has to name")
+
+
+def expected_manifest(args):
+    require((args.manifest is None) == (args.check is None))
+    if args.manifest is None:
+        return None
+    require(args.evidence is not None)
+    return read_manifest(args.manifest, args.check, args.count)
 
 
 def evaluate(argv):
@@ -517,16 +568,20 @@ def evaluate(argv):
     p.add_argument("policy", type=Path)
     p.add_argument("--count", type=int, required=True)
     p.add_argument("--evidence", type=Path, required=True)
+    manifest_options(p)
     p.add_argument("--junit", type=Path, help="Create a new JUnit XML report")
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     try:
         policy = k6(read_config(args.policy), args.count)
         require(policy.rules)
-        values, bad = observations(args.evidence, args.count)
+        manifest = expected_manifest(args)
+        values, bad = observations(args.evidence, args.count, manifest)
         result = verdict(policy, sorted(values), bad)
         blocked = result["decision"] == "BLOCK"
         result["failure_rate"] = bad / policy.count
+        if manifest is not None:
+            result["check"] = manifest["check"]
         if args.junit:
             suite = ET.Element("testsuite", name="k6", tests="1", failures=str(int(blocked)))
             case = ET.SubElement(suite, "testcase", name="Recorded HTTP thresholds")
@@ -534,8 +589,10 @@ def evaluate(argv):
                 ET.SubElement(case, "failure", message=", ".join(result["violated"]))
             with args.junit.open("xb") as output:
                 ET.ElementTree(suite).write(output, encoding="utf-8", xml_declaration=True)
+    except Mismatch:
+        p.error(MISMATCH)
     except INVALID:
-        p.error("invalid policy, incomplete evidence or unavailable JUnit destination")
+        p.error("invalid policy or manifest, incomplete evidence or unavailable JUnit destination")
     if args.json:
         print(json.dumps(result, allow_nan=False))
     else:
@@ -557,9 +614,11 @@ def main(argv=None):
     p.add_argument("policies", nargs="*", type=Path)
     p.add_argument("--count", type=int, help="Expected k6 HTTP sample count (1..10000)")
     p.add_argument("--evidence", type=Path, help="k6 granular JSON output, one complete run")
+    manifest_options(p)
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     try:
+        manifest = expected_manifest(args)
         if args.mode == "demo":
             require(not args.policies and args.evidence is None and args.count is None)
             old = k6({"thresholds": {DURATION: ["p(95)<=250", "p(99)<=400"], FAILED: ["rate<0.05"]}}, 20)
@@ -572,11 +631,13 @@ def main(argv=None):
         else:
             old, new = [k6(read_config(file), args.count) for file in args.policies]
         if args.mode != "gate":
-            result = review(old, new, args.evidence)
+            result = review(old, new, args.evidence, manifest)
     except ImportError:
         p.error("gate mode needs the HTTP Release Gate package with YAML support")
+    except Mismatch:
+        p.error(MISMATCH)
     except INVALID:
-        p.error("unsupported policy or invalid/incomplete evidence; review manually (see README)")
+        p.error("unsupported policy, invalid manifest or invalid/incomplete evidence; review manually (see README)")
     if args.json:
         print(json.dumps(result, allow_nan=False, indent=2))
     else:

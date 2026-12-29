@@ -84,6 +84,35 @@ Save [granular JSON](https://grafana.com/docs/k6/latest/results-output/real-time
 - Exclude summary exports, tagged rules, custom metrics and dynamic thresholds. Keep the same request definitions and failure semantics across policies. Use trusted, completed artifacts. A matching count cannot authenticate a run or detect every truncation. Keep raw files private because they can contain URLs and tags.
 - In CI, pin the CLI separately from the PR, read the base policy from a trusted revision and pass proposed policy data only. Preserve exit 2 as a failed job. Check the original k6 run status independently.
 
+### Tie the evidence to its run
+
+A complete file of the wrong run has the right number of requests too. With `--manifest` and `--check`, `review k6` and `evaluate` first compare the evidence with a small manifest:
+
+```sh
+http-release-gate evaluate "$d/main.json" --count 20 --evidence "$d/checkout.ndjson" --manifest "$d/checkout.manifest.json" --check checkout-smoke
+```
+
+```json
+{
+  "version": 1,
+  "check": "checkout-smoke",
+  "count": 20,
+  "sha256": "6ed3c119490988b4dbb25085cb7044b0361915431b93bb69c627b5383b7c094c"
+}
+```
+
+- All four fields are required and there are no others. `check` is a name that you choose for the check: up to 64 letters, digits, `.`, `_` and `-`. Do not build it from a URL, a credential or a tag. `count` is the number of requests that the test was meant to send, not one counted in the file. `sha256` is the hash of the exact evidence file in lowercase. The manifest is limited to 4 KiB.
+- The name has to equal `--check`, the count `--count`, and the hash that of the bytes that are parsed. No rule is applied before that. A mismatch, another version or an invalid manifest exits 2. With `--json`, the result names the `check`.
+- **A checksum detects a mix-up. It does not prove who made the manifest.** Anyone who can replace both files can make them match. Write the manifest in the trusted job that ran k6, once that job has completed, and let the consuming job take it from there: from an artifact of that run, looked up by its run ID, or from an output of a job it `needs`. Never take it from the pull request, and never make it in the job that reads the evidence. The value of `--check` belongs in the trusted workflow, not in the artifact.
+
+The job that ran k6 can write it with:
+
+```sh
+printf '{"version": 1, "check": "checkout-smoke", "count": 20, "sha256": "%s"}\n' "$(sha256sum checkout.ndjson | cut -d ' ' -f 1)" > checkout.manifest.json
+```
+
+Without these two options nothing changes.
+
 ## Review a native YAML change
 
 ```sh

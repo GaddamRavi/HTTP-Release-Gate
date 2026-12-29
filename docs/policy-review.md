@@ -92,7 +92,7 @@ http-release-gate review gate examples/policy-review/base.yml examples/policy-re
 
 With 19 samples, one failure gives 94.74% success. With 20 samples, it gives 95%. A sample change alone can affect a decision. The search compares prefixes of a shared synthetic sequence. It places the adverse samples first and, when the sample counts differ, also last: with `min-pct: 100`, going from 20 samples to 19 hides a failure of the twentieth request. Here it also finds a p95 change caused by nearest rank.
 
-Use a single GET endpoint with unchanged port, route and effective timeout. Supported fields are name, route, timeout-ms, samples, min-pct or max-error-pct, max-p95-ms and max-p99-ms, and the response checks below. The other response checks and multiple endpoints require manual review and exit 2. The standalone archive needs PyYAML for this mode.
+Use GET endpoints with unchanged port, routes and effective timeouts. Supported fields are name, route, timeout-ms, samples, min-pct or max-error-pct, max-p95-ms and max-p99-ms, and the response checks below. The other response checks require manual review and exit 2. For more than one endpoint, see [policies with several endpoints](#policies-with-several-endpoints). The standalone archive needs PyYAML for this mode.
 
 ### Response checks
 
@@ -115,6 +115,36 @@ Synthetic response | NEWLY_ACCEPTED | require-key | every request gets the same 
 - The classifier of the live check reads that response from memory. Nothing is sent or received, and no saved response is accepted as input.
 - With `--json`, the cases are in `response_examples`, which is absent when there are none. An entry gives the name of the `check`, the `status` code and the `outcome` under each policy. It never holds a header, a key or a body.
 - Every request of a case gets the same response at 0 ms. It shows what the check no longer stops, not how many such responses a success limit tolerates.
+
+### Policies with several endpoints
+
+Each endpoint is reviewed by itself, so a stricter one never hides a weaker one:
+
+```sh
+http-release-gate review gate examples/policy-review/suite.yml examples/policy-review/suite-change.yml
+```
+
+```text
+REVIEW | hrg | policy review only
+
+Endpoint 1 (checkout) of the base policy, 2 of the proposed one | REVIEW
+Synthetic example | NEWLY_ACCEPTED | 1 × 401 ms, 19 × 100 ms
+  base     BLOCK | 0/20 failures | p95 100 ms | p99 401 ms | violated: p(99)<=400 ms
+  proposed PASS  | 0/20 failures | p95 100 ms | p99 401 ms | violated: none
+  Restore only p(99)<=400 ms → BLOCK for this example.
+...
+Endpoint 2 of the base policy, 1 of the proposed one | NO_RELAXATION_FOUND
+
+Endpoint 3 (search) of the base policy | REMOVED | the proposed policy does not check it
+
+Endpoint 3 of the proposed policy | ADDED | nothing to compare it with
+```
+
+- The route identifies an endpoint, in any order. When a policy checks a route more than once, the `name` tells the entries of that route apart. Two entries with the same route and name, or both without a name, exit 2.
+- The result is `REVIEW` when it is for one endpoint, or when an endpoint was removed: the proposed policy accepts anything there. An added endpoint is listed as not compared and does not change the exit code.
+- A changed route is one removed endpoint and one added. When both policies have a single endpoint, a changed route still exits 2.
+- A changed port, a changed timeout of a matched endpoint or an unsupported field in any endpoint exits 2 for the whole policy. There is no partial report.
+- With `--json`, the results are in `endpoints` instead of `examples` and `response_examples` at the top level. An entry has the positions `base` and `proposed`, counted from 1 or `null`, the `name` if there is one, and `match`: `MATCHED`, `REMOVED` or `ADDED`. A matched one also has its own `review` and examples. A route is never printed. Two policies with one endpoint each keep the format above.
 
 ## Where this fits
 

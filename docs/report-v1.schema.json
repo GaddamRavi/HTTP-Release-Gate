@@ -167,6 +167,24 @@
     "settings": {
       "$ref": "#/$defs/settings"
     },
+    "readiness": {
+      "description": "Only for a suite whose policy has a readiness section. Unless the outcome is ok, no endpoint was measured.",
+      "type": "object",
+      "required": [
+        "outcome",
+        "attempts"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 31
+        }
+      }
+    },
     "p95_delta_ms": {
       "type": [
         "number",

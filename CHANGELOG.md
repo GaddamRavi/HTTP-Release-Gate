@@ -2,6 +2,10 @@
 
 Notable changes to HTTP Release Gate.
 
+## [Unreleased]
+
+- Add opt-in `--stop-when-impossible`: stop scheduling samples once `--min-pct` is mathematically unreachable, drain in-flight attempts, and report requested/completed/skipped counts with partial statistics. Not available with p95, p99, error-budget or baseline checks.
+
 ## [1.1.0] - 2026-12-29
 
 - Review two supported release policies offline and show reproducible cases that change the decision. Test individual restorations and separate generated examples from recorded k6 measurements.

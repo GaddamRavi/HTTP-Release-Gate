@@ -39,6 +39,7 @@ Omit `--evidence` for synthetic examples alone. With `--json`, the optional `obs
 | Command | Exit 0 | Exit 1 | Exit 2 |
 | --- | --- | --- | --- |
 | `review` compares two policies | No relaxation found | Newly accepted recorded or synthetic case | Invalid or unsupported input |
+| `review history` compares them on [several recorded runs](#replay-a-policy-on-earlier-releases) | No run newly accepted | At least one run newly accepted | Invalid input, or a run that cannot be compared |
 | `evaluate` applies one policy to saved evidence | PASS | BLOCK | Invalid input or report error |
 
 **Never use a successful review to approve a deployment.** The search tries selected boundary values, slow request counts and failure counts. It can miss cases and cannot prove equivalence. An intentional relaxation may be reasonable. Ask the reviewer to assess the concrete example, using the [reviewer checklist](#reviewer-checklist-for-an-intentional-relaxation) below. Keep the actual tests and release checks.
@@ -143,6 +144,58 @@ printf '{"version": 1, "check": "checkout-smoke", "count": 20, "sha256": "%s"}\n
 ```
 
 Without these two options nothing changes.
+
+## Replay a policy on earlier releases
+
+One run says little about a policy that has judged many releases. `review history` applies both policies to a fixed list of recorded runs. This [made-up fixture](../examples/policy-review/history/) in k6's format has three releases with 20 requests each:
+
+```sh
+http-release-gate review history "$d/main.json" "$d/pr.json" --manifest "$d/history/history.json" --check checkout-smoke --evidence "$d/history" --markdown
+```
+
+> ### Policy replay: REVIEW
+>
+> The proposed policy accepts a recorded run that the base policy blocks. Recorded runs of the check `checkout-smoke`: 1 newly accepted, 1 newly blocked, 1 same decision, 0 invalid.
+>
+> | Release | Change | Base | Proposed | Failures | p95 | p99 |
+> | --- | --- | --- | --- | --- | --- | --- |
+> | `2026-12-01` | newly accepted | BLOCK: p(99)<=400 ms | PASS | 0/20 | 150.65 ms | 631.73 ms |
+> | `2026-12-08` | newly blocked | PASS | BLOCK: p(95)<=200 ms | 0/20 | 221.15 ms | 223.43 ms |
+> | `2026-12-15` | same decision | PASS | PASS | 0/20 | 118.05 ms | 118.81 ms |
+>
+> - `2026-12-01`: restoring only `p(99)<=400 ms` blocks it.
+>
+> Only these runs were compared. This summary never approves a deployment.
+
+The history lists each release with the [manifest](#tie-the-evidence-to-its-run) of its run, unchanged:
+
+```json
+{
+  "version": 1,
+  "runs": [
+    {"release": "2026-12-01", "manifest": {"version": 1, "check": "checkout-smoke", "count": 20, "sha256": "d4d7733f563269d4a5f1c89c040afa2b272a9f14337f201d07738f09b47870e8"}}
+  ]
+}
+```
+
+- **Evidence:** `--evidence` is a folder here. The run of the release `2026-12-01` is its file `2026-12-01.ndjson`. A release name has up to 64 letters, digits, `.`, `_` and `-`, and is printed: do not build it from a URL or a customer's name.
+- **An invalid run** has no decision and never counts as unchanged. The file is missing, has another hash or is no complete supported run, and the report says which. The other runs are still compared. Try it with `mixed-up.json` in the same folder.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every run was compared, and none is newly accepted |
+| 1 | Every run was compared, and at least one is newly accepted |
+| 2 | At least one run is invalid, whatever the others show. The report is printed and `review` is `INCOMPLETE` |
+| 2 | A policy, an option or the history itself is invalid. Nothing is printed to standard output |
+
+- **The history itself is invalid** with another check than `--check`, a release or a hash that is listed twice, an unknown field, or more than the limits.
+- **Limits:** 50 runs, 100,000 requests and 128 MiB of evidence in total, and 64 KiB for the history. Those of a single run apply to each run too. The report has at most one entry for each run, with measurements and limits only.
+- **Policies:** thresholds for all requests. A selector for a group exits 2.
+- **Recorded runs only.** Made-up cases are not searched for. Use `review k6` for them, with or without a run.
+- **`--format json-v1`** prints a versioned report with a [JSON Schema](policy-history-v1.schema.json) of its own. `--json` is not available in this mode.
+- **Trust:** take the history from a trusted revision, never from the pull request: whoever chooses the runs chooses the result, and whoever can replace the history and the files can make the hashes match. The hashes detect a mix-up, such as two runs in each other's place. They authenticate nothing.
+
+[This example workflow](../examples/github-policy-history.yml) replays a change of `policy/k6.json` in a pull request. It takes the base policy and the history from the base commit and the evidence from an artifact of a trusted run. It needs the proposed v1.2.0 release too. Raw evidence can contain URLs and tags, and anyone who can read a repository can download its artifacts, so remove the tags first or keep the files in a private place.
 
 ## Review a native YAML change
 
@@ -258,7 +311,7 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 
 ## Planned policy intelligence features (not implemented)
 
-Current review compares supported policies with a bounded search and, optionally, one recorded k6 run. Future work includes [historical replay](https://github.com/ppsudipta/HTTP-Release-Gate/issues/157), [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158), [bounded mutation testing](https://github.com/ppsudipta/HTTP-Release-Gate/issues/159) and [environment comparisons](https://github.com/ppsudipta/HTTP-Release-Gate/issues/160).
+Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work includes [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158), [bounded mutation testing](https://github.com/ppsudipta/HTTP-Release-Gate/issues/159) and [environment comparisons](https://github.com/ppsudipta/HTTP-Release-Gate/issues/160).
 
 Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161), [audit records](https://github.com/ppsudipta/HTTP-Release-Gate/issues/162), [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) and [structural coverage](https://github.com/ppsudipta/HTTP-Release-Gate/issues/164) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
 

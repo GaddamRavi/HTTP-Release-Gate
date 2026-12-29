@@ -102,8 +102,16 @@ class Policy:
     groups: tuple = ()  # the number of requests of each group
 
 
+# What a policy can want of the value at its `require-key`.
+SHAPE = ("expect-type", "min-items", "max-items")
 # The response checks of a native policy: the setting, and what a policy without it wants.
-CHECKS = {"expect-status": (200,), "expect-content-type": None, "require-header": None, "require-key": None}
+CHECKS = {
+    "expect-status": (200,),
+    "expect-content-type": None,
+    "require-header": None,
+    "require-key": None,
+    **dict.fromkeys(SHAPE),
+}
 
 
 NAME = r"[A-Za-z0-9._-]{1,64}"
@@ -175,7 +183,8 @@ def load_native(path):
         if ep.max_error_bps is not None:
             rules += (Rule("rate", "<=", ep.max_error_bps / 10000),)
         minimum = ep.minimum if ep.max_error_bps is None else None
-        checks = dict(zip(CHECKS, (ep.expected_statuses, ep.content_type, ep.required_header, ep.key)))
+        shape = (ep.expected_type, ep.min_items, ep.max_items)
+        checks = dict(zip(CHECKS, (ep.expected_statuses, ep.content_type, ep.required_header, ep.key, *shape)))
         policies.append(Policy("hrg", ep.samples, rules, minimum, checks))
     return (port, parse_readiness(data)), endpoints, policies
 
@@ -490,9 +499,90 @@ def outcome(checks, response):
     from http_release_gate.cli import probe
     from http_release_gate.request import Request
 
-    statuses, media, header, key = (checks[name] for name in CHECKS)
-    request = Request(expected_statuses=statuses, content_type=media, required_header=header)
+    statuses, media, header, key, kind, low, high = (checks[name] for name in CHECKS)
+    request = Request(
+        expected_statuses=statuses,
+        content_type=media,
+        required_header=header,
+        expected_type=kind,
+        min_items=low,
+        max_items=high,
+    )
     return probe(0, "/", key, request=request, connection=Canned(*response))
+
+
+def valid(checks):
+    """Whether the live check would take a policy with these response checks."""
+    from http_release_gate.suite import parse_endpoint
+
+    row = {name: list(want) if type(want) is tuple else want for name, want in checks.items() if want is not None}
+    try:
+        parse_endpoint({"route": "/", **row}, 2000)
+    except ValueError:
+        return False
+    return True
+
+
+def suits(value, checks, names=SHAPE):
+    """Whether the value at the required key has the type and the length that these settings want."""
+    from http_release_gate.shape import matches_field_type
+
+    kind, low, high = (checks[name] if name in names else None for name in SHAPE)
+    if kind is not None and not matches_field_type(value, kind):
+        return False
+    if low is None and high is None:
+        return True
+    return type(value) is list and (low or 0) <= len(value) and (high is None or len(value) <= high)
+
+
+def put(body, key, value):
+    """Set the value at a dotted key. False where the body has something else in its place."""
+    *parents, last = key.split(".")
+    for part in parents:
+        body = body.setdefault(part, {})
+        if type(body) is not dict:
+            return False
+    if last in body:
+        return value == {} and type(body[last]) is dict
+    body[last] = dict(value) if type(value) is dict else value
+    return True
+
+
+def made_up_body(strict, loose, setting):
+    """A body with all that `loose` wants, where there is one that shows the change of `setting`.
+
+    It has all that `strict` wants but this setting, unless the two policies contradict each other.
+    """
+    from http_release_gate.cli import MAX_BODY
+
+    # One value of each type, and an array on both sides of each limit. A longer one than the live check reads
+    # never passes it, and an item takes at least two bytes.
+    limits = [w[name] for w in (strict, loose) for name in ("min-items", "max-items") if w[name] is not None]
+    sizes = {0, *(limit + step for limit in limits for step in (-1, 0, 1))}
+    arrays = [[0] * size for size in sorted(sizes) if 0 <= size <= MAX_BODY // 2]
+    scalars = ["synthetic", 1, 1.5, True, None, {}]
+    values = scalars + arrays if setting == "expect-type" else arrays + scalars
+
+    but_one = {**strict, setting: loose[setting]}
+    # For a type or a length, only a value that the strict setting refuses by itself shows the change.
+    shown = [v for v in values if setting not in SHAPE or not suits(v, strict, (setting,))]
+    shown.sort(key=lambda v: not suits(v, but_one))
+    accepted = [v for v in values if suits(v, loose)]
+    key, other = loose["require-key"], but_one["require-key"]
+    if key == other:
+        pairs = [(v, v) for v in shown if suits(v, loose)]
+    else:
+        pairs = [(v, w) for w in shown for v in accepted]
+    for value, other_value in pairs:
+        body = {}
+        if (other in (None, key) or put(body, other, other_value)) and (key is None or put(body, key, value)):
+            return body
+    if setting in SHAPE or not accepted:
+        return None
+    body = {}
+    if key is not None:
+        put(body, key, accepted[0])
+    return body
 
 
 def near_misses(strict, loose, setting):
@@ -507,14 +597,12 @@ def near_misses(strict, loose, setting):
         media = "text/plain" if strict[setting] != "text/plain" else "text/html"
     if media:
         headers = {k: v for k, v in headers.items() if k.lower() != "content-type"} | {"Content-Type": media}
-    body = {}
-    for key in (w["require-key"] for w in wants if w["require-key"]):
-        node = body
-        for part in key.split("."):
-            node = node.setdefault(part, {})
+    body = made_up_body(strict, loose, setting)
+    if body is None:
+        return
     # A status without a body would miss a required key too, so it comes last.
     for status in sorted(statuses, key=lambda code: (code < 200 or code in (204, 304), code)):
-        yield status, headers, json.dumps(body)
+        yield status, headers, json.dumps(body, separators=(",", ":"))
 
 
 def response_examples(before, after):
@@ -536,8 +624,8 @@ def response_examples(before, after):
                     name
                     for name in CHECKS
                     if change == "NEWLY_ACCEPTED"
-                    and run(replace(after, checks={**after.checks, name: before.checks[name]}), response)["decision"]
-                    == "BLOCK"
+                    and valid(checks := {**after.checks, name: before.checks[name]})
+                    and run(replace(after, checks=checks), response)["decision"] == "BLOCK"
                 ]
                 yield {
                     "check": setting,

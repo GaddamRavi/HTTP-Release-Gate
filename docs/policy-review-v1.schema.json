@@ -235,7 +235,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^((group ([1-9]|10): )?(p\\((95|99)\\)<=?[0-9.e-]+ ms|rate<=?[0-9.e-]+|min-pct [0-9.]+)|samples [0-9]+|expect-status|expect-content-type|require-header|require-key)$"
+            "pattern": "^((group ([1-9]|10): )?(p\\((95|99)\\)<=?[0-9.e-]+ ms|rate<=?[0-9.e-]+|min-pct [0-9.]+)|samples [0-9]+|expect-status|expect-content-type|require-header|require-key|expect-type|min-items|max-items)$"
           },
           "description": "Settings of the base policy. Each one, put back alone, was tested and blocks this case again. Other cases may stay uncovered. Empty when no single one does, and for every other change than NEWLY_ACCEPTED."
         }
@@ -341,7 +341,7 @@
       "properties": {
         "outcome": {
           "type": "string",
-          "pattern": "^(ok|http_[0-9]{3}|content_type_mismatch|missing_header|missing_key|invalid_json)$",
+          "pattern": "^(ok|http_[0-9]{3}|content_type_mismatch|missing_header|missing_key|invalid_json|type_mismatch|not_an_array|items_out_of_range)$",
           "description": "What a live check calls this response."
         }
       },
@@ -483,7 +483,10 @@
             "expect-status",
             "expect-content-type",
             "require-header",
-            "require-key"
+            "require-key",
+            "expect-type",
+            "min-items",
+            "max-items"
           ],
           "description": "The response check that differs. Its value is never given."
         },

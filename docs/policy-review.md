@@ -152,7 +152,7 @@ http-release-gate review gate examples/policy-review/base.yml examples/policy-re
 
 With 19 samples, one failure gives 94.74% success. With 20 samples, it gives 95%. A sample change alone can affect a decision. The search compares prefixes of a shared synthetic sequence. It places the adverse samples first and, when the sample counts differ, also last: with `min-pct: 100`, going from 20 samples to 19 hides a failure of the twentieth request. Here it also finds a p95 change caused by nearest rank.
 
-Use GET endpoints with unchanged port, routes and effective timeouts. Supported fields are name, route, timeout-ms, samples, min-pct or max-error-pct, max-p95-ms and max-p99-ms, and the response checks below. The other response checks require manual review and exit 2. For more than one endpoint, see [policies with several endpoints](#policies-with-several-endpoints). The standalone archive needs PyYAML for this mode.
+Use GET endpoints with unchanged port, routes and effective timeouts. Supported fields are name, route, timeout-ms, samples, min-pct or max-error-pct, max-p95-ms and max-p99-ms, and the response checks below. `expect-json` requires manual review and exits 2. For more than one endpoint, see [policies with several endpoints](#policies-with-several-endpoints). The standalone archive needs PyYAML for this mode.
 
 ### Response checks
 
@@ -170,10 +170,27 @@ Synthetic response | NEWLY_ACCEPTED | require-key | every request gets the same 
   Restore only require-key → BLOCK for this example.
 ```
 
-- Supported checks are `expect-status`, `expect-content-type`, `require-header` and `require-key`. `expect-json`, `expect-type`, `min-items` and `max-items` are not, even where both policies have them.
+An empty list can pass in the same way. Here the proposed policy no longer has `min-items: 1`:
+
+```sh
+http-release-gate review gate examples/policy-review/list.yml examples/policy-review/list-change.yml
+```
+
+```text
+REVIEW | hrg | policy review only
+Synthetic response | NEWLY_ACCEPTED | min-items | every request gets the same HTTP 200
+  base     BLOCK | 20/20 failures | p95 0 ms | p99 0 ms | violated: min-pct 95 | response: items_out_of_range
+  proposed PASS  | 0/20 failures | p95 0 ms | p99 0 ms | violated: none | response: ok
+  Restore only min-items → BLOCK for this example.
+```
+
+- Supported checks are `expect-status`, `expect-content-type`, `require-header`, `require-key`, `expect-type`, `min-items` and `max-items`. `expect-json` is not, even where both policies have it.
 - For each check that differs, the review makes up a response that satisfies the new policy and, where it can, everything of the old one but this check. A stricter policy gets the opposite case, `NEWLY_BLOCKED`, which does not change the exit code.
+- For a type or a length, that response has a minimal value at the required key, nested keys included: one of another type, or an array of zeros just outside the old limit.
+- A restoration is suggested only if the restored policy is valid. Where 5 to 10 items become 1 to 3, a minimum of 5 alone would contradict the maximum of 3, so no single setting is named.
+- A live check reads at most 64 KiB of a response. Where only a longer array could tell the two policies apart, there is no case to show.
 - The classifier of the live check reads that response from memory. Nothing is sent or received, and no saved response is accepted as input.
-- With `--json`, the cases are in `response_examples`, which is absent when there are none. An entry gives the name of the `check`, the `status` code and the `outcome` under each policy. It never holds a header, a key or a body.
+- With `--json`, the cases are in `response_examples`, which is absent when there are none. An entry gives the name of the `check`, the `status` code and the `outcome` under each policy. It never holds a header, a key, a type, a length or a body.
 - Every request of a case gets the same response at 0 ms. It shows what the check no longer stops, not how many such responses a success limit tolerates.
 
 ### Policies with several endpoints
@@ -241,7 +258,7 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 
 ## Planned policy intelligence features (not implemented)
 
-Current review compares supported policies with a bounded search and, optionally, one recorded k6 run. Future work includes [historical replay](https://github.com/ppsudipta/HTTP-Release-Gate/issues/157), [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158), [bounded mutation testing](https://github.com/ppsudipta/HTTP-Release-Gate/issues/159) and [environment comparisons](https://github.com/ppsudipta/HTTP-Release-Gate/issues/160). [Deeper JSON assertion review](https://github.com/ppsudipta/HTTP-Release-Gate/issues/165) is planned; the supported-field lists above still apply.
+Current review compares supported policies with a bounded search and, optionally, one recorded k6 run. Future work includes [historical replay](https://github.com/ppsudipta/HTTP-Release-Gate/issues/157), [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158), [bounded mutation testing](https://github.com/ppsudipta/HTTP-Release-Gate/issues/159) and [environment comparisons](https://github.com/ppsudipta/HTTP-Release-Gate/issues/160).
 
 Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161), [audit records](https://github.com/ppsudipta/HTTP-Release-Gate/issues/162), [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) and [structural coverage](https://github.com/ppsudipta/HTTP-Release-Gate/issues/164) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
 

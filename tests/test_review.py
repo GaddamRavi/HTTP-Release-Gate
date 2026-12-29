@@ -324,16 +324,134 @@ class ReviewTests(unittest.TestCase):
             with self.subTest(base=base, proposed=proposed):
                 self.assertEqual(self.review_checks(base, proposed)["review"], "NO_RELAXATION_FOUND")
 
-    def test_other_response_checks_are_unsupported(self):
-        for extra in ({"expect-json": "true"}, {"expect-type": "string"}, {"min-items": 1}, {"max-items": 5}):
-            with self.subTest(extra=extra), self.assertRaises(ValueError):
-                self.review_checks({"require-key": "a", **extra}, {"require-key": "a", **extra})
+    def test_an_exact_value_is_unsupported(self):
+        for extra in ({"expect-json": "true"}, {"expect-json": '"up"', "expect-type": "string"}):
+            for proposed in ({}, extra):
+                with self.subTest(extra=extra, proposed=proposed), self.assertRaises(ValueError):
+                    self.review_checks({"require-key": "a", **extra}, {"require-key": "a", **proposed})
+
+    def test_each_weakened_length_has_its_own_example(self):
+        products = {"require-key": "private.items", "expect-type": "array", "min-items": 1, "max-items": 3}
+        for name, value in (("min-items", None), ("min-items", 0), ("max-items", None), ("max-items", 4)):
+            with self.subTest(check=name, value=value):
+                proposed = {k: v for k, v in {**products, name: value}.items() if v is not None}
+                result = self.review_checks(products, proposed)
+                self.assertEqual((result["review"], result["examples"]), ("REVIEW", {}))
+                (row,) = result["response_examples"]
+                self.assertEqual((row["check"], row["change"], row["status"]), (name, "NEWLY_ACCEPTED", 200))
+                self.assertEqual((row["base"]["outcome"], row["proposed"]["outcome"]), ("items_out_of_range", "ok"))
+                self.assertEqual(row["single_restorations_that_block_this_example"], [name])
+                self.assertNotIn("private", json.dumps(result))
+
+                # The same edit the other way round is stricter.
+                result = self.review_checks(proposed, products)
+                self.assertEqual(result["review"], "NO_RELAXATION_FOUND")
+                self.assertEqual([r["change"] for r in result["response_examples"]], ["NEWLY_BLOCKED"])
+
+    def test_a_removed_type(self):
+        for kind in ("string", "integer", "number", "boolean", "null", "object", "array"):
+            with self.subTest(type=kind):
+                result = self.review_checks({"require-key": "a", "expect-type": kind}, {"require-key": "a"})
+                (row,) = result["response_examples"]
+                self.assertEqual((row["base"]["outcome"], row["proposed"]["outcome"]), ("type_mismatch", "ok"))
+                self.assertEqual(row["single_restorations_that_block_this_example"], ["expect-type"])
+
+    def test_the_made_up_value_is_just_outside_the_old_limit(self):
+        def sent(base, proposed, name):
+            checks = [{**R.CHECKS, "require-key": "data.items", **c} for c in (base, proposed)]
+            return next(R.near_misses(*checks, name))[2]
+
+        for base, proposed, name, value in (
+            ({"min-items": 1}, {}, "min-items", "[]"),
+            ({"min-items": 3}, {"min-items": 2}, "min-items", "[0,0]"),
+            ({"max-items": 2}, {"max-items": 5}, "max-items", "[0,0,0]"),
+            ({"min-items": 1, "max-items": 2}, {}, "max-items", "[0,0,0]"),
+            ({"expect-type": "integer"}, {"expect-type": "number"}, "expect-type", "1.5"),
+            ({"expect-type": "integer"}, {}, "expect-type", '"synthetic"'),
+        ):
+            with self.subTest(base=base, proposed=proposed):
+                self.assertEqual(sent(base, proposed, name), f'{{"data":{{"items":{value}}}}}')
+
+    def test_every_change_of_a_type_or_length_is_found(self):
+        """The review of each pair of policies against the live check on every value of a list."""
+        shapes = [{"expect-type": kind} for kind in ("string", "integer", "number", "boolean", "null", "object")]
+        for low in (None, 0, 1, 3):
+            for high in (None, 0, 2, 4):
+                if low is None or high is None or low <= high:
+                    shapes += [{"min-items": low, "max-items": high, "expect-type": kind} for kind in (None, "array")]
+        values = ["text", 1, 1.5, True, None, {}, *([0] * size for size in range(7))]
+        policies = []
+        for shape in shapes:
+            checks = {**R.CHECKS, "require-key": "a", **shape}
+            accepted = {i for i, v in enumerate(values) if R.outcome(checks, (200, {}, json.dumps({"a": v}))) == "ok"}
+            policies.append((R.Policy("hrg", 20, (), 95, checks), accepted))
+        for before, old in policies:
+            for after, new in policies:
+                expected = {"NEWLY_ACCEPTED"} if new - old else set()
+                expected |= {"NEWLY_BLOCKED"} if old - new else set()
+                found = {row["change"] for row in R.response_examples(before, after)}
+                self.assertEqual(found, expected, (before.checks, after.checks))
+
+    def test_only_a_valid_restoration_is_suggested(self):
+        for base, proposed, restorations in (
+            # At least 5 items would contradict at most 3, and a length the type string.
+            ({"min-items": 5, "max-items": 10}, {"min-items": 1, "max-items": 3}, {"min-items": []}),
+            ({"min-items": 1}, {"expect-type": "string"}, {"min-items": []}),
+            (
+                {"min-items": 1, "expect-type": "array"},
+                {"expect-type": "string"},
+                {"expect-type": ["expect-type"], "min-items": ["expect-type"]},
+            ),
+        ):
+            with self.subTest(base=base, proposed=proposed):
+                result = self.review_checks({"require-key": "a", **base}, {"require-key": "a", **proposed})
+                rows = [r for r in result["response_examples"] if r["change"] == "NEWLY_ACCEPTED"]
+                found = {r["check"]: r["single_restorations_that_block_this_example"] for r in rows}
+                self.assertEqual(found, restorations)
+
+    def test_types_and_lengths_of_different_keys(self):
+        def newly_accepted(base, proposed):
+            rows = self.review_checks(base, proposed)["response_examples"]
+            return [(r["check"], r["base"]["outcome"]) for r in rows if r["change"] == "NEWLY_ACCEPTED"]
+
+        items = {"require-key": "data.items", "expect-type": "array"}
+        total = {"require-key": "data.total", "expect-type": "integer"}
+        expected = [("require-key", "missing_key"), ("expect-type", "type_mismatch")]
+        self.assertEqual(newly_accepted(items, total), expected)
+        # What has `data.items` has an object at `data`: always the type of the first policy, never that of the second.
+        self.assertEqual(newly_accepted({"require-key": "data", "expect-type": "object"}, items), [])
+        self.assertIn(("require-key", "not_an_array"), newly_accepted({"require-key": "data", "min-items": 1}, items))
+
+    def test_a_length_that_no_live_check_can_read(self):
+        def limits(low, high):
+            return {"require-key": "a", "min-items": low, "max-items": high}
+
+        with unittest.mock.patch.object(R, "Canned", wraps=R.Canned) as canned:
+            result = self.review_checks(limits(1, 40_000), limits(1, 10**15))
+            self.assertEqual(result["review"], "NO_RELAXATION_FOUND")
+            result = self.review_checks(limits(32_000, 10**15), limits(31_000, 10**15))
+            self.assertEqual(result["review"], "REVIEW")
+        self.assertLess(max(len(call.args[2]) for call in canned.call_args_list), 65_600)
+
+    def test_an_invalid_type_or_length_is_refused(self):
+        for checks in (
+            {"min-items": 1},
+            {"expect-type": "array"},
+            {"require-key": "a", "min-items": 3, "max-items": 2},
+            {"require-key": "a", "min-items": 1, "expect-type": "string"},
+            {"require-key": "a", "expect-type": "list"},
+            {"require-key": "a", "max-items": -1},
+        ):
+            with self.subTest(checks=checks), self.assertRaises(ValueError):
+                self.review_checks({"require-key": "a"}, checks)
 
     def test_response_checks_from_the_command_line(self):
         for files, status, text in (
             (("with-key.yml", "without-key.yml"), 1, "Restore only require-key"),
             (("without-key.yml", "with-key.yml"), 0, "NEWLY_BLOCKED | require-key"),
             (("with-key.yml", "with-key.yml"), 0, "NO_RELAXATION_FOUND"),
+            (("list.yml", "list-change.yml"), 1, "Restore only min-items"),
+            (("list-change.yml", "list.yml"), 0, "NEWLY_BLOCKED | min-items"),
         ):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), unittest.mock.patch("socket.socket", side_effect=AssertionError):

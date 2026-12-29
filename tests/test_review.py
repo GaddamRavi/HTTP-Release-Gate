@@ -27,6 +27,12 @@ def duration(*strings):
     return R.k6({"thresholds": {R.DURATION: list(strings)}}, 20)
 
 
+def native_pair(base, head):
+    """The two policies of files with one endpoint each."""
+    ((_, policies),) = R.native_suite(base, head)
+    return policies
+
+
 class ReviewTests(unittest.TestCase):
     def setUp(self):
         self.old = rules("main")
@@ -236,15 +242,15 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(exc.exception.code, 2)
 
     def test_native_policy(self):
-        base, head = R.native_pair(D / "base.yml", D / "change.yml")
+        base, head = native_pair(D / "base.yml", D / "change.yml")
         self.assertEqual(R.review(base, head)["review"], "REVIEW")
         self.tmp.write_text("port: 8001\nendpoints:\n - route: /checkout\n   max-error-pct: 10\n   max-p99-ms: 400\n")
-        old, new = R.native_pair(self.tmp, D / "change.yml")
+        old, new = native_pair(self.tmp, D / "change.yml")
         self.assertEqual(R.pair(old, new, [100] * 19 + [900], 0)["change"], "NEWLY_ACCEPTED")
         self.assertEqual(R.pair(old, new, [100] * 20, 2)["change"], "NEWLY_BLOCKED")
         self.tmp.write_text(self.tmp.read_text().replace("/checkout", "/other"))
         with self.assertRaises(ValueError):
-            R.native_pair(self.tmp, D / "change.yml")
+            native_pair(self.tmp, D / "change.yml")
 
     def review_checks(self, base, proposed):
         """Review two policies that differ in these response checks alone."""
@@ -255,7 +261,7 @@ class ReviewTests(unittest.TestCase):
         other = self.tmp.with_name("proposed.yml")
         self.tmp.write_text(loaded[0])
         other.write_text(loaded[1])
-        return R.review(*R.native_pair(self.tmp, other))
+        return R.review(*native_pair(self.tmp, other))
 
     def test_each_weakened_response_check_has_its_own_example(self):
         weaker = {"expect-status": [200, 302], "expect-content-type": None, "require-header": None, "require-key": None}
@@ -332,3 +338,111 @@ class ReviewTests(unittest.TestCase):
             with contextlib.redirect_stdout(out), unittest.mock.patch("socket.socket", side_effect=AssertionError):
                 self.assertEqual(R.main(["gate", *(str(D / f) for f in files)]), status)
             self.assertIn(text, out.getvalue())
+
+    def suites(self, base, proposed):
+        """Two policy files with these endpoints. A row is a route, or a mapping with its settings."""
+        paths = [self.tmp.with_name(name) for name in ("base.yml", "proposed.yml")]
+        for path, rows in zip(paths, (base, proposed)):
+            rows = [{"route": row} if type(row) is str else row for row in rows]
+            path.write_text(json.dumps({"port": 8001, "endpoints": rows}))
+        return paths
+
+    def review_suites(self, base, proposed):
+        return R.review_suite(R.native_suite(*self.suites(base, proposed)))
+
+    def test_one_weakened_endpoint_among_reordered_ones(self):
+        login = {"route": "/private-login", "name": "login", "max-p95-ms": 250, "max-p99-ms": 400}
+        health = {"route": "/private-health", "require-key": "status"}
+        weaker = {k: v for k, v in login.items() if k != "max-p99-ms"}
+        result = self.review_suites([login, health], [health, weaker])
+        self.assertEqual((result["engine"], result["review"]), ("hrg", "REVIEW"))
+        first, second = result["endpoints"]
+        self.assertEqual((first["base"], first["proposed"], first["name"]), (1, 2, "login"))
+        self.assertEqual((first["match"], first["review"]), ("MATCHED", "REVIEW"))
+        self.assertEqual(
+            first["examples"]["NEWLY_ACCEPTED"]["single_restorations_that_block_this_example"], ["p(99)<=400 ms"]
+        )
+        self.assertEqual(
+            second, {"base": 2, "proposed": 1, "match": "MATCHED", "examples": {}, "review": "NO_RELAXATION_FOUND"}
+        )
+        self.assertNotIn("private", json.dumps(result))
+
+        # The change of one endpoint is the same as in a review of it alone.
+        alone = R.review(*native_pair(*self.suites([login], [weaker])))
+        self.assertEqual(alone["examples"], first["examples"])
+
+    def test_order_and_a_stricter_endpoint_are_no_relaxation(self):
+        a, b = {"route": "/a", "max-p95-ms": 200}, {"route": "/b", "min-pct": 90}
+        for proposed in ([a, b], [b, a], [{**b, "min-pct": 95}, a], [{**b, "name": "renamed"}, a]):
+            with self.subTest(proposed=proposed):
+                self.assertEqual(self.review_suites([a, b], proposed)["review"], "NO_RELAXATION_FOUND")
+
+    def test_a_weakened_endpoint_is_not_offset_by_a_stricter_one(self):
+        a, b = {"route": "/a", "min-pct": 95}, {"route": "/b", "min-pct": 90}
+        result = self.review_suites([a, b], [{**a, "min-pct": 90}, {**b, "min-pct": 95}])
+        self.assertEqual(result["review"], "REVIEW")
+        self.assertEqual([row["review"] for row in result["endpoints"]], ["REVIEW", "NO_RELAXATION_FOUND"])
+
+    def test_added_and_removed_endpoints(self):
+        removed = {"base": 2, "proposed": None, "name": "b", "match": "REMOVED", "review": "REVIEW"}
+        added = {"base": None, "proposed": 2, "name": "b", "match": "ADDED"}
+        b = {"route": "/b", "name": "b"}
+        for base, proposed, review, row in (
+            (["/a", b], ["/a"], "REVIEW", removed),
+            (["/a"], ["/a", b], "NO_RELAXATION_FOUND", added),
+        ):
+            with self.subTest(review=review):
+                result = self.review_suites(base, proposed)
+                self.assertEqual((result["review"], result["endpoints"][1]), (review, row))
+        # Another route is another endpoint, also under the same name.
+        rows = self.review_suites(["/a", b], ["/a", {**b, "route": "/c"}])["endpoints"]
+        self.assertEqual([row["match"] for row in rows], ["MATCHED", "REMOVED", "ADDED"])
+
+    def test_the_name_tells_checks_of_one_route_apart(self):
+        ok, gone = {"route": "/a", "name": "ok"}, {"route": "/a", "name": "gone", "expect-status": 410}
+        result = self.review_suites([ok, gone], [gone, ok])
+        self.assertEqual(result["review"], "NO_RELAXATION_FOUND")
+        self.assertEqual([(row["base"], row["proposed"]) for row in result["endpoints"]], [(1, 2), (2, 1)])
+        rows = self.review_suites([ok, gone], [ok])["endpoints"]
+        self.assertEqual([row["match"] for row in rows], ["MATCHED", "REMOVED"])
+
+    def test_suites_that_need_a_manual_review(self):
+        named = {"route": "/a", "name": "a"}
+        for base, proposed in (
+            (["/a", "/a"], ["/a", "/a"]),
+            ([named, "/b"], [named, named, "/b"]),
+            (["/a", "/b"], [{"route": "/a", "timeout-ms": 500}, "/b"]),
+            (["/a", "/b"], ["/a", {"route": "/b", "require-key": "x", "expect-json": "1"}]),
+            (["/a"], ["/b"]),
+        ):
+            with self.subTest(base=base, proposed=proposed), self.assertRaises(ValueError):
+                self.review_suites(base, proposed)
+        base, head = self.suites(["/a", "/b"], ["/a", "/b"])
+        head.write_text(head.read_text().replace("8001", "8002"))
+        with self.assertRaises(ValueError):
+            R.native_suite(base, head)
+
+    def test_suite_from_the_command_line(self):
+        whole = """REVIEW | hrg | policy review only
+
+Endpoint 1 (checkout) of the base policy, 2 of the proposed one | REVIEW
+Synthetic example | NEWLY_ACCEPTED | """
+        for files, status, texts in (
+            (
+                ("suite.yml", "suite-change.yml"),
+                1,
+                (
+                    whole,
+                    "Restore only p(99)<=400 ms",
+                    "Endpoint 2 of the base policy, 1 of the proposed one | NO_RELAXATION_FOUND",
+                    "Endpoint 3 (search) of the base policy | REMOVED",
+                    "Endpoint 3 of the proposed policy | ADDED",
+                ),
+            ),
+            (("suite.yml", "suite.yml"), 0, ("Endpoint 1 (checkout) of the base policy | NO_RELAXATION_FOUND",)),
+        ):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), unittest.mock.patch("socket.socket", side_effect=AssertionError):
+                self.assertEqual(R.main(["gate", *(str(D / f) for f in files)]), status)
+            for text in texts:
+                self.assertIn(text, out.getvalue())

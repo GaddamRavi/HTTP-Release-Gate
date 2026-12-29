@@ -100,16 +100,17 @@ def k6(config, count):
     return Policy("k6", count, tuple(rules.values()))
 
 
-def native_pair(base, head):
-    # Use the native YAML parser, then narrow the scope to one GET with the response checks in CHECKS.
+def load_native(path):
+    """The port, the endpoints and their policies. Every endpoint has to be in the supported subset."""
+    # Use the native YAML parser, then narrow the scope to GETs with the response checks in CHECKS.
     from http_release_gate.suite import parse_policy, read_yaml
 
-    def load(path):
-        data = read_yaml(str(path))
-        port, endpoints = parse_policy(data)
-        require(len(endpoints) == 1)
+    data = read_yaml(str(path))
+    port, endpoints = parse_policy(data)
+    policies = []
+    for row, ep in zip(data["endpoints"], endpoints):
         require(
-            set(data["endpoints"][0])
+            set(row)
             <= {
                 "route",
                 "name",
@@ -122,7 +123,6 @@ def native_pair(base, head):
                 *CHECKS,
             }
         )
-        ep = endpoints[0]
         rules = () if ep.budget is None else (Rule("p(95)", "<=", ep.budget),)
         if ep.max_p99_ms is not None:
             rules += (Rule("p(99)", "<=", ep.max_p99_ms),)
@@ -130,12 +130,11 @@ def native_pair(base, head):
             rules += (Rule("rate", "<=", ep.max_error_bps / 10000),)
         minimum = ep.minimum if ep.max_error_bps is None else None
         checks = dict(zip(CHECKS, (ep.expected_statuses, ep.content_type, ep.required_header, ep.key)))
-        return (port, ep.route, ep.timeout), Policy("hrg", ep.samples, rules, minimum, checks)
+        policies.append(Policy("hrg", ep.samples, rules, minimum, checks))
+    return port, endpoints, policies
 
-    a, before = load(base)
-    b, after = load(head)
-    require(a == b)
 
+def same_form(before, after):
     # Express both success limits as rates when switching between budget formats.
     def rate_policy(p):
         if p.minimum is None:
@@ -146,6 +145,35 @@ def native_pair(base, head):
     if before.minimum is None or after.minimum is None:
         return rate_policy(before), rate_policy(after)
     return before, after
+
+
+def native_suite(base, head):
+    """Match the endpoints of two files: each one's position and name, and its two policies when both files have it."""
+    (port, old, before), (other, new, after) = load_native(base), load_native(head)
+    routes = [[ep.route for ep in side] for side in (old, new)]
+    # Two files with one endpoint each are about that endpoint, so another route is no removal here.
+    require(port == other and (len(old) + len(new) > 2 or routes[0] == routes[1]))
+
+    def index(side):
+        # The route is the identity. Where a file has it more than once, the name tells the entries apart.
+        repeated = {ep.route for ep in side if any(r.count(ep.route) > 1 for r in routes)}
+        found = {(ep.route, ep.name if ep.route in repeated else None): i for i, ep in enumerate(side)}
+        require(len(found) == len(side))
+        return found
+
+    a, b, matches = index(old), index(new), []
+    for key in [*a, *(key for key in b if key not in a)]:
+        i, j = a.get(key), b.get(key)
+        entry = {"base": None if i is None else i + 1, "proposed": None if j is None else j + 1}
+        name = new[j].name if i is None else old[i].name
+        if name is not None:
+            entry["name"] = name
+        if i is None or j is None:
+            matches.append((entry, None))
+        else:
+            require(old[i].timeout == new[j].timeout)
+            matches.append((entry, same_form(before[i], after[j])))
+    return matches
 
 
 def observations(path, n):
@@ -422,6 +450,22 @@ def review(before, after, evidence=None):
     return results
 
 
+def review_suite(matches):
+    """Review each endpoint by itself. The proposed policy accepts anything at one that it no longer checks."""
+    if len(matches) == 1:
+        return review(*matches[0][1])
+    endpoints = []
+    for entry, policies in matches:
+        if policies is None:
+            result = {"match": "ADDED"} if entry["base"] is None else {"match": "REMOVED", "review": "REVIEW"}
+        else:
+            result = {"match": "MATCHED"} | review(*policies)
+            del result["engine"]
+        endpoints.append(entry | result)
+    flag = any(row.get("review") == "REVIEW" for row in endpoints)
+    return {"engine": "hrg", "endpoints": endpoints, "review": "REVIEW" if flag else "NO_RELAXATION_FOUND"}
+
+
 def show(record):
     for key in ("base", "proposed"):
         row = record[key]
@@ -435,6 +479,32 @@ def show(record):
 
     for setting in record["single_restorations_that_block_this_example"]:
         print(f"  Restore only {setting} → BLOCK for this example.")
+
+
+def show_result(result):
+    if "observed" in result:
+        print("Recorded data | " + result["observed"]["change"])
+        show(result["observed"])
+    for change, row in result["examples"].items():
+        print("Synthetic example | " + change + " | " + row["sequence"])
+        show(row)
+    for row in result.get("response_examples", []):
+        print(
+            f"Synthetic response | {row['change']} | {row['check']} | every request gets the same HTTP {row['status']}"
+        )
+        show(row)
+
+
+def show_endpoint(row):
+    name = f" ({row['name']})" if "name" in row else ""
+    if row["match"] == "ADDED":
+        print(f"\nEndpoint {row['proposed']}{name} of the proposed policy | ADDED | nothing to compare it with")
+    elif row["match"] == "REMOVED":
+        print(f"\nEndpoint {row['base']}{name} of the base policy | REMOVED | the proposed policy does not check it")
+    else:
+        moved = "" if row["base"] == row["proposed"] else f", {row['proposed']} of the proposed one"
+        print(f"\nEndpoint {row['base']}{name} of the base policy{moved} | {row['review']}")
+        show_result(row)
 
 
 INVALID = (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError)
@@ -498,10 +568,11 @@ def main(argv=None):
             p.error("supply base and proposed policy files")
         elif args.mode == "gate":
             require(args.evidence is None and args.count is None)
-            old, new = native_pair(*args.policies)
+            result = review_suite(native_suite(*args.policies))
         else:
             old, new = [k6(read_config(file), args.count) for file in args.policies]
-        result = review(old, new, args.evidence)
+        if args.mode != "gate":
+            result = review(old, new, args.evidence)
     except ImportError:
         p.error("gate mode needs the HTTP Release Gate package with YAML support")
     except INVALID:
@@ -510,17 +581,12 @@ def main(argv=None):
         print(json.dumps(result, allow_nan=False, indent=2))
     else:
         print(result["review"] + " | " + result["engine"] + " | policy review only")
-        if "observed" in result:
-            print("Recorded data | " + result["observed"]["change"])
-            show(result["observed"])
-        for change, row in result["examples"].items():
-            print("Synthetic example | " + change + " | " + row["sequence"])
-            show(row)
-        for row in result.get("response_examples", []):
-            print(
-                f"Synthetic response | {row['change']} | {row['check']} | every request gets the same HTTP {row['status']}"
-            )
-            show(row)
+        if "endpoints" in result:
+            for row in result["endpoints"]:
+                show_endpoint(row)
+            print()
+        else:
+            show_result(result)
         print("A bounded search can miss cases. Keep your actual test and deployment checks.")
     return int(result["review"] == "REVIEW")
 

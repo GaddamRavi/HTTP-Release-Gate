@@ -12,6 +12,7 @@ Notable changes to HTTP Release Gate.
 - Find sample-count changes in `review` that hide a late failure or a late slow response: when the two counts differ, the search also places the adverse samples last. JSON examples have a new `failed_ranges` field with the position of each failure. See [how to read an example](docs/policy-review.md#replay-the-same-measurements).
 - Review `expect-status`, `expect-content-type`, `require-header` and `require-key` in `review gate`: a weakened check gets a synthetic response that only the old policy blocks, read by the same classifier as a live check. JSON has a new `response_examples` list. See [response checks](docs/policy-review.md#response-checks).
 - Review policies with several endpoints in `review gate`: endpoints are matched by route, each is reviewed by itself, and a removed one asks for review. JSON has an `endpoints` list for them; two policies with one endpoint each keep their output. See [policies with several endpoints](docs/policy-review.md#policies-with-several-endpoints).
+- Add a [GitLab merge request job](examples/README.md#review-a-policy-change-in-a-gitlab-merge-request) that reviews a change of `gate.yml` offline against the commit of the target branch. A finding is a warning; an invalid policy fails the job.
 
 ## [1.1.0] - 2026-12-29
 

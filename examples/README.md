@@ -10,6 +10,31 @@ For GitLab and Jenkins, download the [standalone Python app](https://github.com/
 - **Jenkins** — Add the [stage](Jenkinsfile) after startup on the same Unix agent with Python 3.10+.
 - **Docker** — See the [container instructions](../docs/usage.md#docker).
 
+## Review a policy change in a GitLab merge request
+
+[This job](gitlab-policy-review.yml) compares `gate.yml` of a merge request with the one of its target branch. It is separate from the live check above: it starts nothing, sends no request and approves no deployment. Merge it into a pipeline with a test stage. It is for a policy with one GET endpoint and response-time and success limits, see [what 1.1.0 can review](https://github.com/ppsudipta/HTTP-Release-Gate/blob/v1.1.0/docs/policy-review.md).
+
+| Exit code | Meaning | In GitLab |
+| --- | --- | --- |
+| 0 | No relaxation found by a bounded search | Passed |
+| 1 | A case that only the new policy accepts | Passed with a warning, or failed without `allow_failure` |
+| 2 or another | No review: an invalid or unsupported policy, no `gate.yml` in one of the commits, or a failed setup | Failed |
+
+The result is the artifact `policy-review.json`, also after a finding. It holds limits and made-up measurements, never a route, a header or a k6 record. After exit 2 it is empty.
+
+**What it trusts.** The job installs a fixed release and reads both policies out of Git as data. The base is the commit of the target branch that the merge request starts from, or the target branch itself in a merged results pipeline. Nothing of the merge request is executed, and the job needs no secret and no token. But GitLab takes `.gitlab-ci.yml` from the source branch, so a merge request can also change or remove the job. Require an approval for that file with [Code Owners](https://docs.gitlab.com/user/project/codeowners/), or enforce the job from outside the project with a [pipeline execution policy](https://docs.gitlab.com/user/application_security/policies/pipeline_execution_policies/). Those need a paid tier.
+
+Try the command of the job from the root of this repository. The first change is a finding (exit 1), the same change the other way round is stricter (exit 0), and no change at all exits 0 too:
+
+```sh
+d=examples/policy-review
+http-release-gate review gate "$d/base.yml" "$d/change.yml" --json
+http-release-gate review gate "$d/change.yml" "$d/base.yml" --json
+http-release-gate review gate "$d/base.yml" "$d/base.yml" --json
+```
+
+A test runs the script of the job in a temporary Git repository. It does not replace a pipeline of your own project: this repository has no GitLab CI.
+
 ## Check a Kubernetes deployment
 
 Use an existing disposable test namespace and explicit context. The wrapper needs kubectl and access to observe the deployment, select its pods and port-forward. It never applies a manifest or changes a deployment.

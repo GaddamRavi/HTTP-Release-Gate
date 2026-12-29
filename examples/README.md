@@ -7,7 +7,7 @@ For GitHub Actions, copy [this complete workflow](github-actions.yml). To review
 For GitLab and Jenkins, download the [standalone Python app](https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v1.1.0) and verify it against SHA256SUMS. Place it at the workspace root. Start your candidate **in the same runner network namespace** and wait for startup before invoking the gate. Adapt the port, safe GET routes and limits to your service. Both examples block promotion on a failed check and retain the HTML and JSON reports.
 
 - **GitLab** — Merge the [job](gitlab-ci.yml) into a pipeline with a test stage. Supply a project-specific `before_script` that starts your service. A separate service container usually cannot be reached on loopback. The result is also in the **Tests** tab of the pipeline and in the merge request, by the [JUnit report](https://docs.gitlab.com/ci/testing/unit_test_reports/) of the job. The exit code decides whether the job fails, not that report.
-- **Jenkins** — Add the [stage](Jenkinsfile) after startup on the same Unix agent with Python 3.10+.
+- **Jenkins** — Add the [stage](Jenkinsfile) after startup on the same Unix agent with Python 3.10+. It needs the plugins [Pipeline](https://plugins.jenkins.io/workflow-aggregator/) and [JUnit](https://plugins.jenkins.io/junit/), which adds the result to the **Test Result** of the build. The exit code decides whether the build fails: a blocked check stays a failure, never only unstable.
 - **Docker** — See the [container instructions](../docs/usage.md#docker).
 
 ## Review a policy change in a GitLab merge request

@@ -10,6 +10,7 @@ from dataclasses import replace
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 
 from .artifacts import check_id, compare_files, versioned, write_versioned
+from .deadline import DeadlineConnection, DeadlineExceeded
 from .lab import LabService, serve
 from .report import (
     decision_label,
@@ -81,6 +82,8 @@ def _resolve_pointer(data: object, tokens: tuple[str, ...]) -> object:
 
 def _make_connection(port: int, request: Request) -> HTTPConnection:
     timeout = request.timeout_ms / 1000
+    if request.deadline_ms is not None:
+        return DeadlineConnection(port, timeout=timeout, deadline=request.deadline_ms / 1000, tls=request.tls)
     if request.tls:
         return HTTPSConnection("127.0.0.1", port, timeout=timeout, context=request.tls)
     return HTTPConnection("127.0.0.1", port, timeout=timeout)
@@ -168,6 +171,8 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
                                 drift_out.append(item)
                     return "shape_drift"
         return "ok"
+    except DeadlineExceeded:
+        return "deadline_exceeded"
     except (OSError, HTTPException):
         if not owns_connection:
             connection.close()
@@ -341,6 +346,8 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
               "outcomes": dict(results), "failures": failures}
     if concurrency > 1:
         report["concurrency"] = concurrency
+    if request.deadline_ms is not None:
+        report["deadline_ms"] = request.deadline_ms
     if stop_when_impossible:
         report.update(requested_samples=samples, completed_samples=total,
                       skipped_samples=samples - total, early_stopped=early_stopped,
@@ -398,6 +405,8 @@ def render(report):
         extra += f"p95 change  {value} (allowed +{report['max_p95_increase_ms']} ms)\n"
     if "concurrency" in report:
         extra += f"Workers     {report['concurrency']}\n"
+    if "deadline_ms" in report:
+        extra += f"Deadline    {report['deadline_ms']} ms for each attempt\n"
     if "p99_ms" in report:
         value = "skipped" if report["p99_ms"] is None else f"{report['p99_ms']} ms"
         extra += f"p99         {value} (limit {report['max_p99_ms']} ms)\n"
@@ -525,6 +534,8 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", metavar="YAML", help="check a list of local GET endpoints")
     parser.add_argument("--timeout-ms", type=int, help="socket timeout in milliseconds (default 2000)")
+    parser.add_argument("--deadline-ms", type=int,
+                        help="end each attempt on one GET --route after this many milliseconds in total")
     parser.add_argument("--expect-type", choices=FIELD_TYPES, help="required JSON type for --require-key")
     parser.add_argument("--expect-json", help="exact JSON scalar for --require-key or --json-pointer")
     parser.add_argument("--expect-content-type", help="required media type without parameters")
@@ -687,6 +698,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("choose different paths and a nonempty key if used")
     try:
         timeout = integer(args.timeout_ms if args.timeout_ms is not None else 2000, "timeout-ms", 60000)
+        if args.deadline_ms is not None:
+            integer(args.deadline_ms, "deadline-ms", 3600000)
+            if not args.route or args.method != "GET" or args.keep_alive:
+                parser.error("--deadline-ms needs one GET --route without --keep-alive")
         if args.json_pointer is not None and (not args.route or args.require_key is not None):
             parser.error("--json-pointer needs --route and cannot be combined with --require-key")
         if args.expect_json is not None and not args.require_key and args.json_pointer is None:
@@ -710,7 +725,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.ignore_field and not args.check_shape:
             parser.error("--ignore-field requires --check-shape")
         expected_shape = load_shape(args.check_shape) if args.check_shape else None
-        request = replace(request_options(args), timeout_ms=timeout, expected=expected,
+        request = replace(request_options(args), timeout_ms=timeout, deadline_ms=args.deadline_ms, expected=expected,
                           content_type=media, required_header=header,
                           expected_statuses=expected_statuses, shape=expected_shape,
                           ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape),

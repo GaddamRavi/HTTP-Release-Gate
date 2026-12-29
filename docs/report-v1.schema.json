@@ -108,6 +108,11 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 60000
+        },
+        "deadline_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600000
         }
       }
     }

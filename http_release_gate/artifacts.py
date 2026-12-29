@@ -42,6 +42,8 @@ def versioned(report, args):
         return dict(result, kind="suite", checks=[summary(row) for row in report["endpoints"]])
     settings = {"method": args.method, "https": args.https, "keep_alive": args.keep_alive,
                 "workers": args.concurrency or 1, "timeout_ms": args.timeout_ms or 2000}
+    if args.deadline_ms is not None:
+        settings["deadline_ms"] = args.deadline_ms
     if "baseline" in report:
         return dict(result, kind="comparison", settings=settings,
                     checks=[summary(report["baseline"]), summary(report)],
@@ -82,7 +84,9 @@ def _validate(data):
     if (type(settings) is not dict or settings["method"] not in ("GET", "HEAD", "POST")
             or type(settings["https"]) is not bool or type(settings["keep_alive"]) is not bool
             or type(settings["workers"]) is not int or not 1 <= settings["workers"] <= 8
-            or type(settings["timeout_ms"]) is not int or not 1 <= settings["timeout_ms"] <= 60000):
+            or type(settings["timeout_ms"]) is not int or not 1 <= settings["timeout_ms"] <= 60000
+            or "deadline_ms" in settings and (type(settings["deadline_ms"]) is not int
+                                              or not 1 <= settings["deadline_ms"] <= 3600000)):
         raise ValueError
     row = data["checks"][0]
     n, ok = row["samples"], row["successes"]

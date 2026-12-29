@@ -70,7 +70,7 @@ http-release-gate --port 8001 --route '/products?limit=5' --require-key products
 
 ## Generate a policy
 
-Run `http-release-gate init` for guided setup, or use these commands in a project with an OpenAPI file.
+Run `http-release-gate init` for guided setup, or use these commands in a project with an OpenAPI file. With `--from-postman collection.json` they start from a [Postman collection](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/usage.md#start-from-a-postman-collection) instead.
 
 ```sh
 http-release-gate init --from-openapi openapi.json --port 8001

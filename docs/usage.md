@@ -39,6 +39,35 @@ http-release-gate --validate-config catalog.yml
 
 Untagged and nonmatching operations are skipped. The importer still rejects protected and otherwise ineligible routes. An empty tag, no eligible matching routes or more than 20 eligible matches is an error; existing files remain unchanged. `--include-tag` requires `--from-openapi`.
 
+### Start from a Postman collection
+
+`--from-postman` reads a [local Collection v2.1 export](../examples/postman-collection.json) of up to 1 MiB. It sends nothing, runs no script and resolves no variable.
+
+```sh
+http-release-gate init --from-postman examples/postman-collection.json --port 18887 --output postman.yml
+http-release-gate --validate-config postman.yml
+```
+
+```text
+Included 2 GET routes. Skipped 2 requests (variable or unsupported path: 1, authentication: 1). Review before running.
+```
+
+Each GET request with a literal path becomes one endpoint that expects status 200. A path that occurs twice is taken once, and the limit is 20. Names, descriptions and saved responses stay out of the policy. These requests are skipped:
+
+| Reason | Skipped |
+| --- | --- |
+| `method` | Any method but GET. |
+| `authentication` | The nearest `auth` that is set, on the request, its folders from the inside out or the collection, is not `noauth`. |
+| `header` | A header other than `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Type` or `User-Agent`, since it may carry a key. |
+| `script` | The request, one of its folders or the collection has a script. Empty script blocks do not count. |
+| `body`, `query data` | The request sends either. Disabled rows do not count. |
+| `variable or unsupported path` | The path has `{{id}}`, `:id` or characters that the OpenAPI importer refuses too. |
+| `incomplete request` | The URL or another field is missing or cannot be read. |
+
+The host is ignored, also when it is a variable. Check base paths by hand: if `{{baseUrl}}` stands for `http://localhost:8001/api`, `{{baseUrl}}/products` is imported as `/products`. `--from-postman` cannot be combined with `--from-openapi`, `--route`, `--ready` or `--require-key`.
+
+### Check a policy offline
+
 Validation uses the same parser as `--config`. It exits 0 for valid policies or 2 for invalid input and writes no reports. For a pre-commit check, run `http-release-gate --validate-config gate.yml` before starting the application. To automate this for a root-level `gate.yml`, see the [optional pre-commit example](../examples/pre-commit/).
 
 ## Requests

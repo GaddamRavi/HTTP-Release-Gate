@@ -41,7 +41,7 @@ Tried HTTP Release Gate? Contribute a [sanitized screenshot or reproducible CI r
 
 ## Check a Kubernetes deployment
 
-Use an existing disposable test namespace and explicit context. The wrapper needs kubectl and access to observe the deployment, select its pods and port-forward. It never applies a manifest or changes a deployment.
+Use an existing disposable test namespace and explicit context. The wrapper needs kubectl and [three permissions](#give-the-check-its-own-role). It never applies a manifest or changes a deployment.
 
 ```sh
 python3 examples/check_deployment.py --context kind-demo --namespace demo \
@@ -53,11 +53,35 @@ The script waits for rollout status, opens an ephemeral loopback port to one sel
 
 A passing result covers one pod. It does not test the Ingress, load balancer, TLS termination, traffic distribution or every replica. For a busy deployment, coordinate rollouts so a second revision cannot replace the candidate between checks. Use only safe GET routes.
 
+### Give the check its own role
+
+[This manifest](kubernetes/check-role.yaml) has a ServiceAccount, a Role and a RoleBinding for the deployment `shop` in the namespace `demo`. Change both names to yours.
+
+| Resource | Verbs | Used for |
+| --- | --- | --- |
+| `deployments`, only `shop` | `get`, `list`, `watch` | `kubectl rollout status` reads the deployment and follows it until the rollout is done. |
+| `pods` | `get`, `list` | `kubectl port-forward` finds a pod of the deployment and checks that it runs. |
+| `pods/portforward` | `create` | It opens the tunnel to that pod. |
+
+An administrator applies it once and creates a short-lived token. The job signs in with that token alone:
+
+```sh
+kubectl apply -f examples/kubernetes/check-role.yaml
+token="$(kubectl --namespace demo create token http-release-gate --duration=30m)"
+
+kubectl config set-credentials http-release-gate --token="$token"
+kubectl config set-context http-release-gate --cluster=kind-demo --user=http-release-gate
+python3 examples/check_deployment.py --context http-release-gate --namespace demo \
+  --deployment shop --container-port 8080 --ready /health --work /api/products
+```
+
+Nothing else is allowed: no Secrets, logs, `exec`, other namespaces or changes. RBAC cannot limit `pods/portforward` to the pods of one deployment, so the role can open a tunnel to every pod in its namespace, with any port. Use a namespace that holds only the service under test. The token is a credential: keep it out of logs and reports.
+
 Run `python3 -m unittest discover -s tests -v` from the root to exercise the wrapper with a simulated kubectl command and real local HTTP requests.
 
 ## Verify the Kubernetes integration
 
-Open an [HTTP Release Gate workflow run](https://github.com/ppsudipta/HTTP-Release-Gate/actions/workflows/release-reliability-tests.yml) on main. The `kubernetes-gate` job runs the wrapper against a [one-pod deployment](../tests/kind/deployment.yaml) in an ephemeral kind cluster. The product API binds only to loopback in that pod. Each route has the same 250 ms p95 ceiling and requires the `products` JSON key.
+Open an [HTTP Release Gate workflow run](https://github.com/ppsudipta/HTTP-Release-Gate/actions/workflows/release-reliability-tests.yml) on main. The `kubernetes-gate` job runs the wrapper against a [one-pod deployment](../tests/kind/deployment.yaml) in an ephemeral kind cluster. The product API binds only to loopback in that pod. Each route has the same 250 ms p95 ceiling and requires the `products` JSON key. The job signs in with [the role above](#give-the-check-its-own-role) and checks that other operations are denied.
 
 | Request path | Expected valid responses | Expected decision |
 | --- | --- | --- |

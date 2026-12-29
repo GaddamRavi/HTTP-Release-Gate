@@ -50,25 +50,33 @@ def read_history(path, check):
     return runs
 
 
-def replay(base, proposed, history, check, folder):
-    """Both decisions for each run. A run that cannot be compared is listed as such, never as a decision."""
-    runs = read_history(history, check)
-    configs = [read_config(path) for path in (base, proposed)]
-    policies = {release: [k6(config, run["count"]) for config in configs] for release, run in runs.items()}
+def measured_runs(runs, folder):
+    """The values and the number of failures of each run, or None and why it has none."""
     files = {release: folder / f"{release}.ndjson" for release in runs}
     require(sum(file.stat().st_size for file in files.values() if file.is_file()) <= MAX_TOTAL)
-    rows = []
     for release, manifest in runs.items():
-        problem, result = None, {"change": "INVALID", "base": None, "proposed": None, "restorations": []}
+        observed, problem = None, None
         try:
-            values, bad, _ = observations(files[release], manifest["count"], manifest)
-            result = case(pair(*policies[release], values, bad))
+            observed = observations(files[release], manifest["count"], manifest)[:2]
         except Mismatch:
             problem = "hash_mismatch"
         except OSError:
             problem = "missing_evidence"
         except INVALID:
             problem = "invalid_evidence"
+        yield release, observed, problem
+
+
+def replay(base, proposed, history, check, folder):
+    """Both decisions for each run. A run that cannot be compared is listed as such, never as a decision."""
+    runs = read_history(history, check)
+    configs = [read_config(path) for path in (base, proposed)]
+    policies = {release: [k6(config, run["count"]) for config in configs] for release, run in runs.items()}
+    rows = []
+    for release, observed, problem in measured_runs(runs, folder):
+        result = {"change": "INVALID", "base": None, "proposed": None, "restorations": []}
+        if observed is not None:
+            result = case(pair(*policies[release], *observed))
         rows.append({"release": release} | result | {"problem": problem})
     totals = {change.lower(): sum(row["change"] == change for row in rows) for change in CHANGES}
     if totals["invalid"]:

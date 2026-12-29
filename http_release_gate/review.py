@@ -947,13 +947,18 @@ def evaluate(argv):
 
 
 def replay_history(p, args):
-    """Both policies on each recorded run of a history. Unlike the other modes, exit 2 can come with a report."""
+    """The two modes that read a history of recorded runs. Unlike in the others, exit 2 can come with a report."""
     from http_release_gate.history import markdown_history, replay, show_history
+    from http_release_gate.mutations import markdown_mutations, mutate, show_mutations
 
+    judge, count, show_all, page = {
+        "history": (replay, 2, show_history, markdown_history),
+        "mutations": (mutate, 1, show_mutations, markdown_mutations),
+    }[args.mode]
     try:
-        require(len(args.policies) == 2 and None not in (args.manifest, args.check, args.evidence))
+        require(len(args.policies) == count and None not in (args.manifest, args.check, args.evidence))
         require(args.count is None and not args.group and not args.json)
-        result = replay(*args.policies, args.manifest, args.check, args.evidence)
+        result = judge(*args.policies, args.manifest, args.check, args.evidence)
     except Mismatch:
         p.error(MISMATCH)
     except INVALID:
@@ -961,15 +966,15 @@ def replay_history(p, args):
     if args.format:
         print(json.dumps(result, allow_nan=False, indent=2))
     elif args.markdown:
-        print(markdown_history(result))
+        print(page(result))
     else:
-        show_history(result)
-    return {"NO_RELAXATION_FOUND": 0, "REVIEW": 1, "INCOMPLETE": 2}[result["review"]]
+        show_all(result)
+    return 2 if result["review"] == "INCOMPLETE" else int(result["review"] in ("REVIEW", "GAPS_FOUND"))
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="http-release-gate review", description=__doc__, allow_abbrev=False)
-    p.add_argument("mode", choices=["demo", "k6", "gate", "history"])
+    p.add_argument("mode", choices=["demo", "k6", "gate", "history", "mutations"])
     p.add_argument("policies", nargs="*", type=Path)
     p.add_argument("--count", type=int, help="Expected k6 HTTP sample count (1..10000)")
     p.add_argument("--evidence", type=Path, help="k6 granular JSON output, one complete run (history: a folder)")
@@ -980,7 +985,7 @@ def main(argv=None):
     output.add_argument("--markdown", action="store_true", help="Print a summary for a CI job page")
     output.add_argument("--format", choices=["json-v1"], help="Print the versioned JSON report")
     args = p.parse_args(argv)
-    if args.mode == "history":
+    if args.mode in ("history", "mutations"):
         return replay_history(p, args)
     entry = {"base": 1, "proposed": 1}
     try:

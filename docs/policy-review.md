@@ -40,6 +40,7 @@ Omit `--evidence` for synthetic examples alone. With `--json`, the optional `obs
 | --- | --- | --- | --- |
 | `review` compares two policies | No relaxation found | Newly accepted recorded or synthetic case | Invalid or unsupported input |
 | `review history` compares them on [several recorded runs](#replay-a-policy-on-earlier-releases) | No run newly accepted | At least one run newly accepted | Invalid input, or a run that cannot be compared |
+| `review mutations` weakens [one limit at a time](#find-limits-that-your-runs-do-not-test) | A recorded run notices each | At least one goes unnoticed | Invalid input, or a run that cannot be read |
 | `evaluate` applies one policy to saved evidence | PASS | BLOCK | Invalid input or report error |
 
 **Never use a successful review to approve a deployment.** The search tries selected boundary values, slow request counts and failure counts. It can miss cases and cannot prove equivalence. An intentional relaxation may be reasonable. Ask the reviewer to assess the concrete example, using the [reviewer checklist](#reviewer-checklist-for-an-intentional-relaxation) below. Keep the actual tests and release checks.
@@ -197,6 +198,38 @@ The history lists each release with the [manifest](#tie-the-evidence-to-its-run)
 
 [This example workflow](../examples/github-policy-history.yml) replays a change of `policy/k6.json` in a pull request. It takes the base policy and the history from the base commit and the evidence from an artifact of a trusted run. It needs the proposed v1.2.0 release too. Raw evidence can contain URLs and tags, and anyone who can read a repository can download its artifacts, so remove the tags first or keep the files in a private place.
 
+## Find limits that your runs do not test
+
+A policy can have a limit that no recorded run has ever come near. `review mutations` weakens one limit of a k6 policy at a time and shows whether any run of the [history](#replay-a-policy-on-earlier-releases) notices:
+
+```sh
+http-release-gate review mutations "$d/main.json" --manifest "$d/history/history.json" --check checkout-smoke --evidence "$d/history"
+```
+
+```text
+GAPS_FOUND | k6 | 2 of 6 supported mutations detected by 3 recorded runs, 0 unsupported | check checkout-smoke
+
+2026-12-01 | BLOCK | violated: p(99)<=400 ms
+2026-12-08 | PASS | violated: none
+2026-12-15 | PASS | violated: none
+
+p(95)<=250 ms removed | UNDETECTED | no run exceeds the limit
+p(95)<=250 ms doubled to p(95)<=500 ms | UNDETECTED | no run exceeds the limit
+p(99)<=400 ms removed | DETECTED | PASS instead of BLOCK for 2026-12-01
+p(99)<=400 ms doubled to p(99)<=800 ms | DETECTED | PASS instead of BLOCK for 2026-12-01
+rate<0.05 removed | UNDETECTED | no run exceeds the limit
+rate<0.05 doubled to rate<0.1 | UNDETECTED | no run exceeds the limit
+```
+
+- **The mutations** are always the same: each limit removed, then doubled, in the order of the policy, so at most six. A doubled `rate` is at most 1 and a doubled duration at most one hour. The policy file is only read.
+- **`DETECTED`** means that the decision changes from BLOCK to PASS on at least one run.
+- **`UNDETECTED`** means that these runs do not show what the limit does. When no run exceeds it, add one that does, for example of a build that is slow or failing on purpose. When a run exceeds it and stays blocked, add one that exceeds this limit alone.
+- **`UNSUPPORTED`** means that there is no looser limit, such as twice `rate<=0`.
+- **The counts** are the detected mutations out of the supported ones, which are the detected and the undetected. They are about these runs. They do not say that a limit is right, that a check is complete or how likely a bad release is.
+- **Exit codes:** 0 when every supported mutation is detected, 1 when at least one is not, 2 for an invalid run or invalid input. With an invalid run the report is printed as `INCOMPLETE`.
+- The history, the limits, the trust in it and the output options are those of `review history`. Each mutation is applied to the same measurements as the original policy. The JSON report has a [schema](policy-mutations-v1.schema.json) of its own.
+- **Recorded runs only.** No made-up case is counted. Response checks of a native policy are not covered, since no saved evidence has single responses. See what removing one lets through with [`review gate`](#response-checks).
+
 ## Review a native YAML change
 
 ```sh
@@ -311,7 +344,7 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 
 ## Planned policy intelligence features (not implemented)
 
-Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work includes [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158), [bounded mutation testing](https://github.com/ppsudipta/HTTP-Release-Gate/issues/159) and [environment comparisons](https://github.com/ppsudipta/HTTP-Release-Gate/issues/160).
+Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work includes [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158) and [environment comparisons](https://github.com/ppsudipta/HTTP-Release-Gate/issues/160).
 
 Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161), [audit records](https://github.com/ppsudipta/HTTP-Release-Gate/issues/162), [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) and [structural coverage](https://github.com/ppsudipta/HTTP-Release-Gate/issues/164) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
 

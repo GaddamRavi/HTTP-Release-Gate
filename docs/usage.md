@@ -63,6 +63,7 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For the inputs
 | `deadline-ms` | Off | CLI only, with `route` and GET, without `keep-alive`. End each attempt after 1–3600000 ms in total. See [Limit a slow response](#limit-a-slow-response). |
 | `keep-alive` | Off | Reuse one TCP/TLS connection across sequential work samples. |
 | `samples` | 20 GET/HEAD, 1 POST | Send 1–100 requests in total. |
+| `phase-timings` | Off | CLI only. Add the time of each phase of an attempt to JSON and text. See [See where the time goes](#see-where-the-time-goes). |
 | `warm-up` | 0 | CLI only, one GET check without a baseline. Send 0–20 requests before the samples and report them apart. See [Warm up before measuring](#warm-up-before-measuring). |
 | `concurrency` | 1 | Use 1–8 workers. Multiple workers need a single GET route. |
 | `min-pct` | 95 | Require 1–100 percent success, in whole numbers. |
@@ -146,6 +147,47 @@ Readiness runs first when `--ready` and `--work` are used. The warm-up requests 
 Reports show the warm-up apart, with its outcomes and the duration of its first request. JSON has all durations under `warm_up`. The success rate, the sample count, p95 and p99 count only the samples, and Prometheus exports only those.
 
 The first failed warm-up blocks with the reason `warm_up_failed`, and the samples are skipped. It is not retried, so a service that fails only its very first request is blocked too. [`compare`](#compare-saved-reports) refuses two saved reports with different warm-up counts.
+
+## See where the time goes
+
+A p95 above its limit does not say what was slow. `--phase-timings` divides each attempt into consecutive phases:
+
+```sh
+http-release-gate --port 8001 --route /products --require-key products --max-p95-ms 300 --phase-timings --format text
+```
+
+```text
+Readiness   skipped
+Requests    100% (20 ok)
+Error rate  0%
+p95         326.92 ms (limit 300 ms)
+Phases      p95 of each phase by itself, they do not add up to the p95 above
+  connect    0.313 ms (20/20)
+  send       0.587 ms (20/20)
+  first_byte 323.940 ms (20/20)
+  headers    0.296 ms (20/20)
+  body       2.188 ms (20/20)
+  validate   0.229 ms (20/20)
+Minimum     95%
+Decision    BLOCK
+Reason      Work requests exceeded the p95 budget at 326.92 ms (limit 300 ms).
+```
+
+| Phase | Ends when |
+| --- | --- |
+| `connect` | The TCP connection is open. |
+| `tls` | The TLS handshake and the certificate check are done. |
+| `send` | The request is written. |
+| `first_byte` | The first byte of the response has arrived. |
+| `headers` | The last response header is read. |
+| `body` | The last byte of the body is read. |
+| `validate` | The JSON is parsed and the assertions on it are done, passed or not. |
+
+Every phase starts where the one before it ended, so no time is counted twice. Creating and closing the connection and checking the status and headers belong to no phase: the phases of one request add up to slightly less than its duration.
+
+JSON has the field `phases`. Each phase gives the number of attempts that completed it (`observed`), its nearest-rank `p50_ms` and `p95_ms` over those, and `values_ms`, one value per attempt in the order of `durations_ms`. All values are milliseconds from a monotonic clock. A phase that did not complete is `null`: `tls` without `--https`, `connect` and `tls` on a connection that `--keep-alive` reuses, `body` after an unexpected status, and every phase after a failure.
+
+Never add the p95 of the phases: each one can come from another request. To explain one slow request, read its position in every `values_ms`. Readiness and warm-up requests are not included. With `--baseline-port` the text shows both builds and JSON has the baseline's phases under `baseline`. YAML policies, `json-v1`, HTML, Markdown and Prometheus do not have the phases.
 
 ## Exit codes and reports
 

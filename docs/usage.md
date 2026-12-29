@@ -309,6 +309,31 @@ Every route is checked in order, even after a block. Each must meet its own thre
 
 The top-level port and endpoints are required. Each endpoint needs a route. Optional `expect-content-type`, `require-header`, `name` (non-sensitive label for reports), `expect-status` (integer or list of status codes), `max-p99-ms` (1 to 3600000 ms), and `max-error-pct` (0 to 99.99%, up to two decimal places; cannot be combined with `min-pct` on the same endpoint) are supported per endpoint. Defaults are 20 samples and 95% minimum success. Endpoint timeout overrides the file timeout. The optional p95 budget ranges from 1 to 3600000 ms. Nearest-rank p99 selects index `(99 * N - 1) // 100`, so for fewer than 100 samples it equals the slowest attempt. Suite mode supports `--https`, `--ca-file`, `--keep-alive`, `--html`, text, JSON, Markdown and JUnit. Use single-check mode for authenticated calls, POST, comparisons, readiness, and Prometheus.
 
+### Editor completion and validation
+
+The [v1 policy schema](gate-v1.schema.json) lets a YAML-aware editor suggest keys and flag a typo such as `max-p59-ms` while you write. For the [YAML language server](https://github.com/redhat-developer/yaml-language-server), which the VS Code YAML extension uses, put this first in `gate.yml`:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ppsudipta/HTTP-Release-Gate/main/docs/gate-v1.schema.json
+port: 8001
+```
+
+Or leave the policy as it is and map the file in the VS Code settings:
+
+```json
+"yaml.schemas": {
+  "https://raw.githubusercontent.com/ppsudipta/HTTP-Release-Gate/main/docs/gate-v1.schema.json": "gate.yml"
+}
+```
+
+A path to a local copy works in both places. The CLI does not read the schema. Keep running `--validate-config`, which alone checks:
+
+- the YAML itself: duplicate keys, anchors, aliases, explicit tags and the 64 KiB limit
+- that `min-items` is not above `max-items`
+- that `expect-json` fits `expect-type` and is finite
+- that a numeric `max-error-pct` has at most two decimal places
+- that a whole number is not written as `5.0`
+
 ### Values, timeouts and JUnit
 
 ```sh

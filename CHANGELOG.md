@@ -5,6 +5,7 @@ Notable changes to HTTP Release Gate.
 ## [Unreleased]
 
 - Add opt-in `--stop-when-impossible`: stop scheduling samples once `--min-pct` is mathematically unreachable, drain in-flight attempts, and report requested/completed/skipped counts with partial statistics. Not available with p95, p99, error-budget or baseline checks.
+- Add a [JSON Schema for `gate.yml`](docs/usage.md#editor-completion-and-validation) so editors can suggest keys and flag mistakes. Tests hold it to the parser.
 
 ## [1.1.0] - 2026-12-29
 

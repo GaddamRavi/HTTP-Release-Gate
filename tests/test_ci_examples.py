@@ -15,6 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 GITLAB = yaml.safe_load((ROOT / "examples/gitlab-ci.yml").read_text(encoding="utf-8"))["release-check"]
+JENKINS = (ROOT / "examples/Jenkinsfile").read_text(encoding="utf-8")
 
 
 class Products(BaseHTTPRequestHandler):
@@ -66,6 +67,13 @@ class CIExamples(unittest.TestCase):
         self.assertEqual(artifacts["when"], "always")
         self.assertEqual(artifacts["paths"], ["gate-*.html", "gate-*.json"])
         self.assertEqual(artifacts["reports"], {"junit": "gate-*.xml"})
+
+    def test_jenkins(self):
+        script = JENKINS.split("sh '''")[1].split("'''")[0].replace("\\\\", "\\")
+        self.check_reports(script, "gate-42", BUILD_NUMBER="42")
+        always = JENKINS.split("always {")[1].split("}\n                }")[0]
+        self.assertIn('archiveArtifacts artifacts: "gate-${env.BUILD_NUMBER}.*"', always)
+        self.assertIn('junit testResults: "gate-${env.BUILD_NUMBER}.xml", allowEmptyResults: true', always)
 
 
 if __name__ == "__main__":

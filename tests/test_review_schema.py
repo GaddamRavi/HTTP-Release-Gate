@@ -31,6 +31,7 @@ CASES = {
     "demo": (("demo",), 1, BOTH),
     "native": (("gate", D / "base.yml", D / "change.yml"), 1, {"NEWLY_ACCEPTED"}),
     "weaker response check": (("gate", D / "with-key.yml", D / "without-key.yml"), 1, {"NEWLY_ACCEPTED"}),
+    "weaker array length": (("gate", D / "list.yml", D / "list-change.yml"), 1, {"NEWLY_ACCEPTED"}),
     "stricter response check": (("gate", D / "without-key.yml", D / "with-key.yml"), 0, {"NEWLY_BLOCKED"}),
     "several endpoints": (("gate", D / "suite.yml", D / "suite-change.yml"), 1, BOTH),
 }

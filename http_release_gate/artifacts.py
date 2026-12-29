@@ -39,6 +39,8 @@ def summary(report):
 def versioned(report, args):
     result = {"schema_version": 1, "decision": report["decision"], "enforced": not args.report_only}
     if "endpoints" in report:
+        if "readiness" in report:
+            result["readiness"] = {key: report["readiness"][key] for key in ("outcome", "attempts")}
         return dict(result, kind="suite", checks=[summary(row) for row in report["endpoints"]])
     settings = {"method": args.method, "https": args.https, "keep_alive": args.keep_alive,
                 "workers": args.concurrency or 1, "timeout_ms": args.timeout_ms or 2000}

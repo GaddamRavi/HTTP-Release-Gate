@@ -354,7 +354,27 @@ endpoints:
 
 Every route is checked in order, even after a block. Each must meet its own thresholds. The output uses endpoint numbers in file order to avoid disclosing URLs or expected values. A failed policy exits 1. Invalid configuration exits 2 before sending traffic. Files must fit in 64 KiB. Duplicate keys, anchors, aliases, explicit tags and unknown options are rejected.
 
-The top-level port and endpoints are required. Each endpoint needs a route. Optional `expect-content-type`, `require-header`, `name` (non-sensitive label for reports), `expect-status` (integer or list of status codes), `max-p99-ms` (1 to 3600000 ms), and `max-error-pct` (0 to 99.99%, up to two decimal places; cannot be combined with `min-pct` on the same endpoint) are supported per endpoint. Defaults are 20 samples and 95% minimum success. Endpoint timeout overrides the file timeout. The optional p95 budget ranges from 1 to 3600000 ms. Nearest-rank p99 selects index `(99 * N - 1) // 100`, so for fewer than 100 samples it equals the slowest attempt. Suite mode supports `--https`, `--ca-file`, `--keep-alive`, `--html`, text, JSON, Markdown and JUnit. Use single-check mode for authenticated calls, POST, comparisons, readiness, and Prometheus.
+The top-level port and endpoints are required, and [readiness](#wait-for-startup-once) is optional. Each endpoint needs a route. Optional `expect-content-type`, `require-header`, `name` (non-sensitive label for reports), `expect-status` (integer or list of status codes), `max-p99-ms` (1 to 3600000 ms), and `max-error-pct` (0 to 99.99%, up to two decimal places; cannot be combined with `min-pct` on the same endpoint) are supported per endpoint. Defaults are 20 samples and 95% minimum success. Endpoint timeout overrides the file timeout. The optional p95 budget ranges from 1 to 3600000 ms. Nearest-rank p99 selects index `(99 * N - 1) // 100`, so for fewer than 100 samples it equals the slowest attempt. Suite mode supports `--https`, `--ca-file`, `--keep-alive`, `--html`, text, JSON, Markdown and JUnit. Use single-check mode for authenticated calls, POST and comparisons.
+
+### Wait for startup once
+
+A service that was just started may need a few seconds. Add `readiness` to wait for it before the first measured request:
+
+```yaml
+port: 8001
+readiness:
+  route: /ready
+  retries: 4
+  delay-ms: 250
+endpoints:
+  - route: /products
+```
+
+The gate sends a GET without credentials until `/ready` answers HTTP 200, here at most five times with 250 ms between two attempts. `retries` is 0 to 30 (default 0) and `delay-ms` 50 to 5000 (default 250). `timeout-ms` of the policy and the TLS options apply to it as well.
+
+If no attempt succeeds, the suite is blocked and no endpoint is requested. Reports say `Readiness failed after 5 attempts (http_503). No endpoint was measured.` Each endpoint keeps the decision `block`, with 0 samples and no rate or latency. JUnit has a failed test case `readiness` and marks the endpoints as skipped. With `--report-only` the exit code is 0, as for any block.
+
+Readiness answers whether the service has started. It is never timed and has no part in any endpoint's count, success rate or latency. To hold a health route to limits after startup, list it under `endpoints`; the same route can be in both places.
 
 ### Editor completion and validation
 

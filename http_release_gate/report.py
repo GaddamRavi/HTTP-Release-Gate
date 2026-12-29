@@ -78,6 +78,14 @@ def warm_up_summary(report):
             f"first {warm['durations_ms'][0]:.2f} ms, not in the statistics")
 
 
+def readiness_summary(outcome: str, attempts: int) -> str:
+    """The readiness of a suite: its outcome code and the number of attempts, never a route or a time."""
+    count = f"{attempts} attempt{'s' if attempts > 1 else ''}"
+    if outcome == "ok":
+        return f"Readiness ok after {count}."
+    return f"Readiness failed after {count} ({outcome}). No endpoint was measured."
+
+
 def explain(report):
     baseline = report.get("baseline")
     if baseline and baseline["decision"] != "pass":
@@ -257,7 +265,8 @@ def markdown_suite_report(suite: dict) -> str:
         rows.append([report.get("name") or f"Endpoint {index}", decision_label(report),
                      report["ready"], percent(report), latency(report), explain(report)])
     table = markdown_table(["Endpoint", "Decision", "Readiness", "Success", "p95", "Explanation"], rows)
-    return f"**Overall decision: {decision_label(suite)}**\n\n{table}"
+    ready = f"{suite['readiness']['explanation']}\n\n" if "readiness" in suite else ""
+    return f"**Overall decision: {decision_label(suite)}**\n\n{ready}{table}"
 
 
 def html_report(report: dict) -> str:
@@ -281,6 +290,9 @@ def html_suite_report(suite: dict) -> str:
         for i, r in enumerate(reports, 1)
     )
     summary = f"Checked {len(reports)} endpoint(s). Overall decision: {upper}."
+    if "readiness" in suite:
+        ready = suite["readiness"]["explanation"]
+        summary = f"{ready} {summary}" if suite["readiness"]["outcome"] == "ok" else f"{ready} Overall decision: {upper}."
     footer = ("Each tile represents one request in submission order. Underlined numbers mark failures. "
               "Gold bars mark individual requests over the p95 limit. No deployment changes were made.")
     return _render_html_shell(upper, "YAML policy suite", summary, cards, footer)

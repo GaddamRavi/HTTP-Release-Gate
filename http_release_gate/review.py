@@ -147,9 +147,9 @@ def k6(config, count, groups=None):
 
 
 def load_native(path):
-    """The port, the endpoints and their policies. Every endpoint has to be in the supported subset."""
+    """The port with the readiness section, the endpoints and their policies, each in the supported subset."""
     # Use the native YAML parser, then narrow the scope to GETs with the response checks in CHECKS.
-    from http_release_gate.suite import parse_policy, read_yaml
+    from http_release_gate.suite import parse_policy, parse_readiness, read_yaml
 
     data = read_yaml(str(path))
     port, endpoints = parse_policy(data)
@@ -177,7 +177,7 @@ def load_native(path):
         minimum = ep.minimum if ep.max_error_bps is None else None
         checks = dict(zip(CHECKS, (ep.expected_statuses, ep.content_type, ep.required_header, ep.key)))
         policies.append(Policy("hrg", ep.samples, rules, minimum, checks))
-    return port, endpoints, policies
+    return (port, parse_readiness(data)), endpoints, policies
 
 
 def same_form(before, after):
@@ -195,10 +195,10 @@ def same_form(before, after):
 
 def native_suite(base, head):
     """Match the endpoints of two files: each one's position and name, and its two policies when both files have it."""
-    (port, old, before), (other, new, after) = load_native(base), load_native(head)
+    (service, old, before), (other, new, after) = load_native(base), load_native(head)
     routes = [[ep.route for ep in side] for side in (old, new)]
     # Two files with one endpoint each are about that endpoint, so another route is no removal here.
-    require(port == other and (len(old) + len(new) > 2 or routes[0] == routes[1]))
+    require(service == other and (len(old) + len(new) > 2 or routes[0] == routes[1]))
 
     def index(side):
         # The route is the identity. Where a file has it more than once, the name tells the entries apart.

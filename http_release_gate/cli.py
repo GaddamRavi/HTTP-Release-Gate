@@ -21,6 +21,7 @@ from .report import (
     markdown_report,
     markdown_suite_report,
     percent,
+    readiness_summary,
     warm_up_summary,
 )
 from .request import (
@@ -43,7 +44,7 @@ from .shape import (
     matches_field_type,
     save_shape,
 )
-from .suite import assertion, integer, load_policy, write_junit
+from .suite import assertion, integer, parse_policy, parse_readiness, read_yaml, write_junit
 
 MAX_BODY = 65536
 MAX_WORK_BODY = 1024 * 1024
@@ -249,25 +250,31 @@ def parallel_samples(port, work, key, request, samples, workers, *, invalid_leng
         pool.shutdown(wait=True, cancel_futures=True)
 
 
+def wait_until_ready(port: int, route: str, request: Request, retries: int, delay_ms: int) -> tuple[str, int]:
+    """Probe until the first success, retries included: the last outcome and the number of attempts."""
+    # Only the work route receives credentials or a body.
+    ready_req = Request(tls=request.tls, timeout_ms=request.timeout_ms)
+    outcome = probe(port, route, request=ready_req)
+    attempts = 1
+    while outcome != "ok" and attempts <= retries:
+        time.sleep(delay_ms / 1000)
+        outcome = probe(port, route, request=ready_req)
+        attempts += 1
+    return outcome, attempts
+
+
 def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
           key: str | None, max_p95_ms: int | None = None, *,
+          readiness: str = "skipped",
           request: Request | None = None, ready_retries: int = 0,
           ready_retry_delay_ms: int = 250, concurrency: int = 1,
           max_p99_ms: int | None = None, error_bps: int | None = None,
           stop_when_impossible: bool = False, warm_up: int = 0) -> dict:
     if request is None:
         request = Request()
-    # Only the work route receives credentials or a body.
-    if ready is None:
-        readiness = "skipped"
-    else:
-        ready_req = Request(tls=request.tls, timeout_ms=request.timeout_ms)
-        readiness = probe(port, ready, request=ready_req)
-        for _ in range(ready_retries):
-            if readiness == "ok":
-                break
-            time.sleep(ready_retry_delay_ms / 1000)
-            readiness = probe(port, ready, request=ready_req)
+    # A suite probes once for all of its endpoints and hands the outcome in.
+    if ready is not None:
+        readiness, _ = wait_until_ready(port, ready, request, ready_retries, ready_retry_delay_ms)
     healthy = readiness in ("ok", "skipped")
     warm_outcomes: Counter[str] = Counter()
     warm_durations: list[int] = []
@@ -456,14 +463,17 @@ def _exposition(families):
 def prometheus_suite(suite):
     """A gauge snapshot of one suite. The only label is an endpoint's position in the policy."""
     rows = [(f'{{endpoint="{index}"}}', row) for index, row in enumerate(suite["endpoints"], 1)]
+    ready = ([("ready", "One for HTTP 200, zero for failure, NaN when skipped.",
+               [("", int(suite["readiness"]["outcome"] == "ok"))])] if "readiness" in suite else [])
     return _exposition([
         ("passed", "One if the last release check passed.", [("", int(suite["decision"] == "pass"))]),
+        *ready,
         ("endpoint_passed", "One if this policy entry passed its last check.",
          [(label, int(row["decision"] == "pass")) for label, row in rows]),
         ("endpoint_success_ratio", "Fraction of requests that passed for this policy entry.",
-         [(label, row["outcomes"].get("ok", 0) / row["samples"]) for label, row in rows]),
+         [(label, row["outcomes"].get("ok", 0) / row["samples"] if row["samples"] else "NaN") for label, row in rows]),
         ("endpoint_p95_seconds", "Nearest-rank p95 of request durations in seconds for this policy entry.",
-         [(label, row["p95_ms"] / 1000) for label, row in rows]),
+         [(label, row["p95_ms"] / 1000 if row["samples"] else "NaN") for label, row in rows]),
         ("timestamp_seconds", "Unix time when the latest check finished.", [("", int(time.time()))]),
     ])
 
@@ -515,10 +525,17 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if disallowed or args.ignore_field or args.method != "GET":
         parser.error("--config supports GET, HTTPS, JUnit, HTML, keep-alive and text, JSON, markdown or Prometheus output")
     try:
-        args.port, endpoints = load_policy(args.config)
+        policy = read_yaml(args.config)
+        args.port, endpoints = parse_policy(policy)
+        ready = parse_readiness(policy)
         base = request_options(args)
     except ValueError as exc:
         parser.error(str(exc))
+    readiness, attempts, summary = "skipped", 0, ""
+    if ready is not None:
+        readiness, attempts = wait_until_ready(args.port, ready.route, replace(base, timeout_ms=ready.timeout),
+                                               ready.retries, ready.delay_ms)
+        summary = readiness_summary(readiness, attempts)
     reports = []
     for endpoint in endpoints:
         request = replace(base, timeout_ms=endpoint.timeout, expected=endpoint.expected,
@@ -527,7 +544,7 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                           min_items=endpoint.min_items, max_items=endpoint.max_items,
                           expected_type=endpoint.expected_type)
         report = check(args.port, None, endpoint.route, endpoint.samples, endpoint.minimum,
-                       endpoint.key, endpoint.budget, request=request,
+                       endpoint.key, endpoint.budget, readiness=readiness, request=request,
                        max_p99_ms=endpoint.max_p99_ms, error_bps=endpoint.max_error_bps)
         if endpoint.name is not None:
             report["name"] = endpoint.name
@@ -538,11 +555,13 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     passed = all(r["decision"] == "pass" for r in reports)
     decision = "pass" if passed else "block"
     suite: dict[str, object] = {"decision": decision, "endpoints": reports}
+    if ready is not None:
+        suite["readiness"] = {"outcome": readiness, "attempts": attempts, "explanation": summary}
     if args.report_only:
         suite["enforced"] = False
     if args.junit is not None:
         try:
-            write_junit(args.junit, reports)
+            write_junit(args.junit, reports, suite.get("readiness"))
         except OSError:
             parser.error("cannot create JUnit report")
     if args.html:
@@ -557,6 +576,8 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     elif args.format == "prometheus":
         print(prometheus_suite(suite))
     elif args.format == "text" or (args.format is None and sys.stdout.isatty()):
+        if summary:
+            print(summary)
         for i, report in enumerate(reports, 1):
             label = f"Endpoint {i} ({report['name']})" if "name" in report else f"Endpoint {i}"
             print(f"{label}\n{render(report)}")

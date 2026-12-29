@@ -6,7 +6,7 @@ The reference follows the source branch; use the [v1.1.0 reference](https://gith
 
 ## Review policies and evaluate k6 results
 
-Run `http-release-gate review demo` to see a policy change that both tightens and weakens a gate. Exit 1 is expected. Use `evaluate` for an offline release decision on one recorded run. See [supported inputs, controls and exit codes](policy-review.md). Historical replay, guardrails, mutation testing and other governance/coverage features are [roadmap proposals](../ROADMAP.md#planned-feature-backlog), not available commands.
+Run `http-release-gate review demo` to see a policy change that both tightens and weakens a gate. Exit 1 is expected. Use `evaluate` for an offline release decision on one recorded run. See [supported inputs, controls and exit codes](policy-review.md). Use `review history` to [replay a policy on earlier releases](policy-review.md#replay-a-policy-on-earlier-releases). Guardrails, mutation testing and other governance/coverage features are [roadmap proposals](../ROADMAP.md#planned-feature-backlog), not available commands.
 
 ## Generate a policy
 

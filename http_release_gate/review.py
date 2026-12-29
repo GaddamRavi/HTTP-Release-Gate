@@ -62,17 +62,23 @@ class Mismatch(ValueError):
     pass
 
 
-def read_manifest(path, check, count):
+def parse_manifest(m, check):
     """What a trusted job says about one evidence file. It detects a mix-up and authenticates nothing by itself."""
-    with open(path, "rb") as f:
-        raw = f.read(4097)
-    require(len(raw) <= 4096)
-    m = decode(raw)
-    require(set(m) == {"version", "check", "count", "sha256"})
+    require(type(m) is dict and set(m) == {"version", "check", "count", "sha256"})
     require(type(m["version"]) is int and m["version"] == 1 and type(m["count"]) is int)
     require(type(m["check"]) is str and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", m["check"]))
     require(type(m["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", m["sha256"]))
-    if (m["check"], m["count"]) != (check, count):
+    if m["check"] != check:
+        raise Mismatch
+    return m
+
+
+def read_manifest(path, check, count):
+    with open(path, "rb") as f:
+        raw = f.read(4097)
+    require(len(raw) <= 4096)
+    m = parse_manifest(decode(raw), check)
+    if m["count"] != count:
         raise Mismatch
     return m
 
@@ -702,7 +708,7 @@ def show(record):
 
     for i, row in enumerate(record["base"].get("groups", []), 1):
         print(f"  group {i}: {row['failures']}/{row['count']} failures | p95 {row['p95_ms']:.6g} ms | p99 {row['p99_ms']:.6g} ms")
-    for setting in record["single_restorations_that_block_this_example"]:
+    for setting in record["restorations"]:
         print(f"  Restore only {setting} → BLOCK for this example.")
 
 
@@ -710,15 +716,15 @@ def show_result(result):
     if "observed" in result:
         check = f" | {result['check']}" if "check" in result else ""
         print("Recorded data | " + result["observed"]["change"] + check)
-        show(result["observed"])
+        show(case(result["observed"]))
     for change, row in result["examples"].items():
         print("Synthetic example | " + change + " | " + row["sequence"])
-        show(row)
+        show(case(row))
     for row in result.get("response_examples", []):
         print(
             f"Synthetic response | {row['change']} | {row['check']} | every request gets the same HTTP {row['status']}"
         )
-        show(row)
+        show(case(row))
 
 
 def endpoint_title(row, name):
@@ -940,12 +946,33 @@ def evaluate(argv):
     return int(blocked)
 
 
+def replay_history(p, args):
+    """Both policies on each recorded run of a history. Unlike the other modes, exit 2 can come with a report."""
+    from http_release_gate.history import markdown_history, replay, show_history
+
+    try:
+        require(len(args.policies) == 2 and None not in (args.manifest, args.check, args.evidence))
+        require(args.count is None and not args.group and not args.json)
+        result = replay(*args.policies, args.manifest, args.check, args.evidence)
+    except Mismatch:
+        p.error(MISMATCH)
+    except INVALID:
+        p.error("unsupported policy or invalid history; no run was compared (see docs/policy-review.md)")
+    if args.format:
+        print(json.dumps(result, allow_nan=False, indent=2))
+    elif args.markdown:
+        print(markdown_history(result))
+    else:
+        show_history(result)
+    return {"NO_RELAXATION_FOUND": 0, "REVIEW": 1, "INCOMPLETE": 2}[result["review"]]
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="http-release-gate review", description=__doc__, allow_abbrev=False)
-    p.add_argument("mode", choices=["demo", "k6", "gate"])
+    p.add_argument("mode", choices=["demo", "k6", "gate", "history"])
     p.add_argument("policies", nargs="*", type=Path)
     p.add_argument("--count", type=int, help="Expected k6 HTTP sample count (1..10000)")
-    p.add_argument("--evidence", type=Path, help="k6 granular JSON output, one complete run")
+    p.add_argument("--evidence", type=Path, help="k6 granular JSON output, one complete run (history: a folder)")
     group_option(p)
     manifest_options(p)
     output = p.add_mutually_exclusive_group()
@@ -953,6 +980,8 @@ def main(argv=None):
     output.add_argument("--markdown", action="store_true", help="Print a summary for a CI job page")
     output.add_argument("--format", choices=["json-v1"], help="Print the versioned JSON report")
     args = p.parse_args(argv)
+    if args.mode == "history":
+        return replay_history(p, args)
     entry = {"base": 1, "proposed": 1}
     try:
         manifest = expected_manifest(args)

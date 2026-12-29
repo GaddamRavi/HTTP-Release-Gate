@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import tempfile
@@ -446,3 +447,100 @@ Synthetic example | NEWLY_ACCEPTED | """
                 self.assertEqual(R.main(["gate", *(str(D / f) for f in files)]), status)
             for text in texts:
                 self.assertIn(text, out.getvalue())
+
+    def with_manifest(self, evidence=None, check="checkout-smoke", text=None, **fields):
+        """Exit code and output of both commands for this evidence and a manifest of MEASURED with these changes."""
+        path = self.tmp.with_name("manifest.json")
+        digest = hashlib.sha256(MEASURED.read_bytes()).hexdigest()
+        path.write_text(
+            text or json.dumps({"version": 1, "check": "checkout-smoke", "count": 20, "sha256": digest} | fields)
+        )
+        options = [
+            "--count",
+            "20",
+            "--evidence",
+            str(evidence or MEASURED),
+            "--manifest",
+            str(path),
+            "--check",
+            check,
+            "--json",
+        ]
+        main, pr = str(D / "main.json"), str(D / "pr.json")
+        for command, policies in ((R.evaluate, [main]), (R.main, ["k6", main, pr])):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    code = command([*policies, *options])
+                except SystemExit as exc:
+                    code = exc.code
+            yield code, out.getvalue(), err.getvalue()
+
+    def test_evidence_that_matches_its_manifest(self):
+        for code, out, _ in self.with_manifest():
+            self.assertEqual((code, json.loads(out)["check"]), (1, "checkout-smoke"))
+        shipped = json.loads((D / "checkout.manifest.json").read_text())
+        self.assertEqual(shipped["sha256"], hashlib.sha256(MEASURED.read_bytes()).hexdigest())
+
+    def test_evidence_that_does_not_match_its_manifest(self):
+        # A complete run of its own, with as many requests.
+        self.tmp.write_bytes(MEASURED.read_bytes().replace(b"101.472183", b"102.5"))
+        self.assertIn(102.5, R.observations(self.tmp, 20)[0])
+        longer = self.tmp.with_name("longer")
+        longer.write_bytes(MEASURED.read_bytes() + b" ")
+        for case in (
+            {"evidence": self.tmp},
+            {"evidence": longer},
+            {"check": "another"},
+            {"count": 19},
+            {"sha256": "0" * 64},
+        ):
+            with self.subTest(case=case), unittest.mock.patch.object(R, "verdict", side_effect=AssertionError):
+                for code, out, err in self.with_manifest(**case):
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertIn("does not match the manifest", err)
+                    self.assertNotIn("another", err)
+
+    def test_invalid_manifests(self):
+        good = {"version": 1, "check": "checkout-smoke", "count": 20, "sha256": "0" * 64}
+        cases = [{**good, "url": "HIDDEN"}, {k: v for k, v in good.items() if k != "version"}]
+        for key, values in {
+            "version": (0, 2, True, "1", 1.0),
+            "check": ("https://HIDDEN/", "", "x" * 65, None),
+            "count": (True, "20", 20.0),
+            "sha256": ("0" * 63, "A" * 64, None),
+        }.items():
+            cases += [{**good, key: value} for value in values]
+        texts = [*map(json.dumps, cases), "[]", "HIDDEN", '{"version": 1, "version": 1}', json.dumps(good) + " " * 4096]
+        for text in texts:
+            with (
+                self.subTest(text=text[:80]),
+                unittest.mock.patch.object(R, "observations", side_effect=AssertionError),
+            ):
+                for code, out, err in self.with_manifest(text=text):
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertIn("invalid", err)
+                    self.assertNotIn("HIDDEN", err)
+
+    def test_evidence_over_the_limit_with_a_manifest(self):
+        with unittest.mock.patch.object(R, "MAX_EVIDENCE", MEASURED.stat().st_size - 1):
+            for code, out, err in self.with_manifest():
+                self.assertEqual((code, out), (2, ""))
+                self.assertNotIn("does not match", err)
+
+    def test_manifest_and_check_come_together(self):
+        manifest, main = str(D / "checkout.manifest.json"), str(D / "main.json")
+        recorded = ["--count", "20", "--evidence", str(MEASURED)]
+        for args in (
+            [*recorded, "--manifest", manifest],
+            [*recorded, "--check", "checkout-smoke"],
+            ["--count", "20", "--manifest", manifest, "--check", "checkout-smoke"],
+        ):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    R.main(["k6", main, main, *args])
+                self.assertEqual(exc.exception.code, 2)
+        gate = str(D / "suite.yml")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+            R.main(["gate", gate, gate, "--manifest", manifest, "--check", "checkout-smoke"])
+        self.assertEqual(exc.exception.code, 2)

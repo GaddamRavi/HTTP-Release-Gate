@@ -1,5 +1,7 @@
 # Would the new policy let a blocked build pass?
 
+This guide follows the source branch. For installed v1.1.0, use the [tagged guide](https://github.com/ppsudipta/HTTP-Release-Gate/blob/v1.1.0/docs/policy-review.md); later features on main are listed in the [unreleased changelog](../CHANGELOG.md#unreleased).
+
 A checkout team lowers its p95 limit from 250 ms to 200 ms. The same edit drops the p99 limit of 400 ms. Which requests can slip through? Try the built-in example offline with Python 3.10+.
 
 ```sh
@@ -207,7 +209,13 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 - The exit codes are the same. After exit 2 nothing is printed to standard output.
 - The summary holds measurements, limits, the names of response checks, the name of a manifest's check and the `name` of an endpoint, each name in a code span. It never holds a route, a header, a key, a tag or a path.
 
-[This workflow](../examples/github-policy-review.yml) reviews a change of `gate.yml` in a pull request, with read access to the repository only. It takes the base policy from the base commit and both files as data. A finding ends with exit 1, so the check is red until a reviewer has looked at it: do not make it a required one if an intentional relaxation may merge. On `pull_request`, GitHub takes the workflow file from the pull request too, so have changes of `.github/workflows` approved with [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
+[This example workflow](../examples/github-policy-review.yml) targets the proposed v1.2.0 release (`--markdown` is unreleased on main; wait for that version to be published or use a trusted source build). It reviews a change of `gate.yml` in a pull request, with read access to the repository only. It takes the base policy from the base commit and both files as data. A finding ends with exit 1, so the check is red until a reviewer has looked at it: do not make it a required one if an intentional relaxation may merge. On `pull_request`, GitHub takes the workflow file from the pull request too, so have changes of `.github/workflows` approved with [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
+
+## Planned policy intelligence features (not implemented)
+
+Current review compares supported policies with a bounded search and, optionally, one recorded k6 run. Future work includes [historical replay](https://github.com/ppsudipta/HTTP-Release-Gate/issues/157), [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158), [bounded mutation testing](https://github.com/ppsudipta/HTTP-Release-Gate/issues/159) and [environment comparisons](https://github.com/ppsudipta/HTTP-Release-Gate/issues/160). [Deeper JSON assertion review](https://github.com/ppsudipta/HTTP-Release-Gate/issues/165) is planned; the supported-field lists above still apply.
+
+Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161), [audit records](https://github.com/ppsudipta/HTTP-Release-Gate/issues/162), [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) and [structural coverage](https://github.com/ppsudipta/HTTP-Release-Gate/issues/164) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
 
 ## Read the result in another tool
 

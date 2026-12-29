@@ -1,8 +1,16 @@
 # HTTP Release Gate
 
-**Would this pull request let a previously blocked release pass?** Compare two release policies offline. Replay the same k6 results under both rules, see what changes and test which old limit would block the example again.
+**Would this pull request let a previously blocked release pass?** Review release policy changes offline, replay the same k6 results under both rules, and reproduce which old requirement would block an example. HTTP Release Gate is a lightweight release-policy review and CI validation tool. Our longer-term direction is release policy intelligence.
 
 A checkout team tightens p95 from 250 to 200 ms but accidentally removes its p99 limit. In the [20-request checkout example](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/policy-review.md), all requests succeed. The same run goes from **BLOCK to PASS** because p99 reaches 751 ms. Restore the 400 ms limit and it blocks again.
+
+| Same recorded checkout evidence | p99 | Decision |
+| --- | ---: | --- |
+| Original policy (400 ms p99 limit) | 751.05 ms | **BLOCK** |
+| Proposed policy (p99 limit removed) | 751.05 ms | **PASS** |
+| Proposed policy with p99 limit restored | 751.05 ms | **BLOCK** |
+
+This table summarizes the [recorded fixture](docs/policy-review.md#replay-the-same-measurements), not a production benchmark. Try the separate synthetic demonstration:
 
 ```sh
 python -m pip install http-release-gate==1.1.0
@@ -17,9 +25,7 @@ You can also check a live local API for unexpected responses, errors and slow re
 
 [![Sponsor this project](https://raw.githubusercontent.com/ppsudipta/HTTP-Release-Gate/main/docs/sponsor.svg)](https://github.com/sponsors/ppsudipta)
 
-![Both checks returned HTTP 200 on all 20 requests. The first passed at 0.54 ms p95 and the second exceeded the 250 ms limit at 400.64 ms.](https://raw.githubusercontent.com/ppsudipta/HTTP-Release-Gate/main/docs/latency.png)
-
-[View the comparison](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/latency.png) · [Watch the original CI walkthrough](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v0.7.0/latency.gif)
+The documented stable release is [v1.1.0](https://github.com/ppsudipta/HTTP-Release-Gate/releases/tag/v1.1.0). The default branch also contains [unreleased changes](CHANGELOG.md#unreleased); use the documentation at the matching tag for installed releases.
 
 [FAQ and k6 comparison](#faq) · [Support](SUPPORT.md)
 
@@ -34,11 +40,19 @@ Start your API on the same Linux runner with Python 3.10+ and Bash. A port and o
     route: '/products.json?limit=5'
 ```
 
-By default, at least 19 of 20 requests must return HTTP 200 with a complete, bounded response. Add `require-key: products` to catch an HTML login page and `max-p95-ms: '250'` to catch the slowdown shown above. A block fails the step. Make deployment depend on success.
+By default, at least 19 of 20 requests must return HTTP 200 with a complete, bounded response. Add `require-key: products` to catch an HTML login page and `max-p95-ms: '250'` to catch a slowdown. A block fails the step. Make deployment depend on success.
 
 Set `enforce: 'false'` to try a policy in warning mode. A failed check reports **WOULD BLOCK** and keeps `decision=block`. Invalid settings still fail the step. For a temporary trial in a job that cannot deploy, see [step-level `continue-on-error`](docs/usage.md#trial-with-github-actions-continue-on-error).
 
 **[Copy a complete workflow](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/examples/github-actions.yml)** into `.github/workflows/api-check.yml`. It starts a sample JSON service and checks it. Run it from Actions or open a pull request.
+
+### Historical live-check walkthrough
+
+These original visuals demonstrate a live HTTP latency check, not the newer offline policy-review workflow. Keep them as reference material until current reproducible screenshots are available.
+
+![Historical live-check example: both checks returned HTTP 200 on all 20 requests. The first passed at 0.54 ms p95 and the second exceeded the 250 ms limit at 400.64 ms.](https://raw.githubusercontent.com/ppsudipta/HTTP-Release-Gate/main/docs/latency.png)
+
+[View the live-check comparison](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/docs/latency.png) · [Watch the v0.7.0 CI walkthrough](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v0.7.0/latency.gif)
 
 ## Try it locally
 
@@ -140,11 +154,15 @@ Keep your existing k6 test. Review supports a [limited set of global thresholds 
 
 ## Project direction
 
-Our [Road to v2.0](ROADMAP.md) sets out future milestones for policy review, CI integrations, high performance, security and reliable release decisions, with [measured performance](docs/performance.md) as an engineering priority. A useful contribution starts with a case where changing a rule changes the decision.
+Our [Road to v2.0](ROADMAP.md) focuses on **release policy intelligence**: review the rules as well as the application. Planned work includes historical replay, trusted guardrails, mutation-based coverage, cross-environment comparisons, time-limited exceptions, auditable decisions, signed evidence provenance, structural coverage and deeper response-assertion review. See the [planned features and issue links](ROADMAP.md#planned-feature-backlog). These are proposals, not shipped capabilities or deployment approvals.
+
+We remain focused on efficient, reproducible, bounded checks that complement existing test tools; see [performance engineering](docs/performance.md).
 
 ## Contribute
 
 [Pick a first issue](https://github.com/ppsudipta/HTTP-Release-Gate/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) or [help with an integration](https://github.com/ppsudipta/HTTP-Release-Gate/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22). Comment on the issue before starting. The [contributing guide](https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/CONTRIBUTING.md) shows how to run the tests locally.
+
+Tried it in a local demo or an authorized CI project? [Share a reproducible, sanitized screenshot or result](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166). We welcome measured examples and clearly labelled synthetic cases, with permission before republishing.
 
 If HTTP Release Gate helped you catch a regression, you can [star the project](https://github.com/ppsudipta/HTTP-Release-Gate) or [sponsor its maintenance](https://github.com/sponsors/ppsudipta).
 

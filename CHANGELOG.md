@@ -23,6 +23,7 @@ Notable changes to HTTP Release Gate.
 - Add opt-in `--manifest FILE --check ID` to `review k6` and `evaluate`: the evidence has to match the check, the request count and the SHA-256 of a small JSON manifest before any rule is applied. A mismatch exits 2. See [tie the evidence to its run](docs/policy-review.md#tie-the-evidence-to-its-run).
 - Read saved k6 evidence in less memory: a run at the limits (10,000 samples, 30 MiB) took 33 MiB on top of the program and now takes 3, in about three quarters of the time. Decisions, limits and accepted files stay the same. `tools/benchmark_evidence.py` repeats the measurement.
 - Review policies with several endpoints in `review gate`: endpoints are matched by route, each is reviewed by itself, and a removed one asks for review. JSON has an `endpoints` list for them; two policies with one endpoint each keep their output. See [policies with several endpoints](docs/policy-review.md#policies-with-several-endpoints).
+- Add a [Kubernetes role](examples/README.md#give-the-check-its-own-role) for `examples/check_deployment.py`, limited to one deployment and its namespace. The Kubernetes job in CI now runs with it and checks what it denies.
 - Add a [GitLab merge request job](examples/README.md#review-a-policy-change-in-a-gitlab-merge-request) that reviews a change of `gate.yml` offline against the commit of the target branch. A finding is a warning; an invalid policy fails the job.
 
 ## [1.1.0] - 2026-12-29

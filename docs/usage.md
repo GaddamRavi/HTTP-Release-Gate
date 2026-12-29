@@ -62,6 +62,7 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For the inputs
 | `samples` | 20 GET/HEAD, 1 POST | Send 1–100 requests in total. |
 | `concurrency` | 1 | Use 1–8 workers. Multiple workers need a single GET route. |
 | `min-pct` | 95 | Require 1–100 percent success, in whole numbers. |
+| `stop-when-impossible` | Off | Stop scheduling samples once `min-pct` is mathematically unreachable (for example the sixth failure at 95% of 100). In-flight attempts finish, unstarted samples are skipped rather than counted as failures, and the report shows requested/completed/skipped counts with partial statistics. Single check only; not with `max-p95-ms`, `max-p99-ms`, `max-error-pct` or a baseline. |
 | `max-p95-ms` | Off | Positive whole milliseconds. |
 | `max-p99-ms` | Off | Maximum p99 in whole milliseconds for a single check. |
 | `max-error-pct` | Off | Use 0–99.99 percent in place of `min-pct` for a single check. |

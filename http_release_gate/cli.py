@@ -5,7 +5,7 @@ import re
 import sys
 import time
 from collections import Counter, deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import replace
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 
@@ -185,7 +185,27 @@ def error_budget(value: str) -> int:
         raise argparse.ArgumentTypeError(str(exc)) from None
 
 
-def parallel_samples(port, work, key, request, samples, workers, *, invalid_lengths=None):
+def success_impossible(requested: int, successes: int, remaining: int, min_pct: int) -> bool:
+    """True when even a perfect finish cannot reach ``min_pct`` of ``requested``.
+
+    Exact integer arithmetic: the best possible final success count is
+    ``successes + remaining`` (``remaining`` covers both unstarted and
+    in-flight attempts), and it must satisfy
+    ``100 * best >= min_pct * requested``. At a 95% minimum over 100
+    samples, five failures can still recover (95 successes) and six cannot.
+    """
+    return 100 * (successes + remaining) < min_pct * requested
+
+
+def parallel_samples(port, work, key, request, samples, workers, *, invalid_lengths=None,
+                     min_pct=None):
+    """Run ``samples`` probes on ``workers`` threads, in submission order.
+
+    With ``min_pct`` set, stop scheduling new attempts as soon as success
+    is mathematically impossible even if every in-flight and unstarted
+    attempt succeeds; in-flight attempts are drained and reported, and
+    unstarted attempts are simply absent from the result.
+    """
     def attempt(index):
         started = time.perf_counter_ns()
         result = probe(port, work, key, read_body=True, request=request, invalid_lengths=invalid_lengths)
@@ -193,9 +213,32 @@ def parallel_samples(port, work, key, request, samples, workers, *, invalid_leng
 
     pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="gate-worker")
     try:
-        # The CLI caps this list at 100. Consume in submission order.
-        futures = [pool.submit(attempt, i) for i in range(1, samples + 1)]
-        return [future.result() for future in futures]
+        if min_pct is None:
+            # The CLI caps this list at 100. Consume in submission order.
+            futures = [pool.submit(attempt, i) for i in range(1, samples + 1)]
+            return [future.result() for future in futures]
+        results = {}
+        pending = {}
+        next_index = 1
+        successes = 0
+        stopped = False
+        while next_index <= samples or pending:
+            while not stopped and next_index <= samples and len(pending) < workers:
+                pending[pool.submit(attempt, next_index)] = next_index
+                next_index += 1
+            if not pending:
+                break
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                index, result, elapsed = future.result()
+                results[index] = (index, result, elapsed)
+                del pending[future]
+                successes += result == "ok"
+            remaining = len(pending) + (samples - next_index + 1)
+            if success_impossible(samples, successes, remaining, min_pct):
+                # Drain what is already running; schedule nothing new.
+                stopped = True
+        return [results[index] for index in sorted(results)]
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
 
@@ -204,7 +247,8 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
           key: str | None, max_p95_ms: int | None = None, *,
           request: Request | None = None, ready_retries: int = 0,
           ready_retry_delay_ms: int = 250, concurrency: int = 1,
-          max_p99_ms: int | None = None, error_bps: int | None = None) -> dict:
+          max_p99_ms: int | None = None, error_bps: int | None = None,
+          stop_when_impossible: bool = False) -> dict:
     if request is None:
         request = Request()
     # Only the work route receives credentials or a body.
@@ -233,8 +277,10 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     if request.shape is not None:
         probe_kwargs["drift_out"] = drift_lines
     if readiness in ("ok", "skipped") and concurrency > 1:
-        for index, result, elapsed in parallel_samples(port, work, key, request, samples, concurrency,
-                                                       invalid_lengths=invalid_lengths):
+        for index, result, elapsed in parallel_samples(
+                port, work, key, request, samples, concurrency,
+                invalid_lengths=invalid_lengths,
+                min_pct=min_pct if stop_when_impossible else None):
             durations.append(elapsed)
             results[result] += 1
             if result != "ok":
@@ -254,6 +300,9 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
                 results[result] += 1
                 if result != "ok":
                     failures.append({"request": index, "outcome": result})
+                if stop_when_impossible and success_impossible(
+                        samples, results["ok"], samples - index, min_pct):
+                    break
         finally:
             if conn is not None:
                 conn.close()
@@ -267,8 +316,13 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     )
     p99_ns = sorted(durations)[(99 * total - 1) // 100] if total and max_p99_ms is not None else None
     tail_slow = max_p99_ms is not None and p99_ns is not None and p99_ns > max_p99_ms * 1_000_000
+    early_stopped = stop_when_impossible and 0 < total < samples
     if error_bps is None:
-        over_budget = 100 * results["ok"] < min_pct * total
+        # An early stop is judged against the requested sample size: the
+        # unstarted samples are skipped, never counted as failures, but
+        # the threshold they made unreachable still blocks.
+        denominator = samples if early_stopped else total
+        over_budget = 100 * results["ok"] < min_pct * denominator
         minimum_pct: int | float = min_pct
     else:
         over_budget = 10000 * (total - results["ok"]) > error_bps * total
@@ -287,6 +341,12 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
               "outcomes": dict(results), "failures": failures}
     if concurrency > 1:
         report["concurrency"] = concurrency
+    if stop_when_impossible:
+        report.update(requested_samples=samples, completed_samples=total,
+                      skipped_samples=samples - total, early_stopped=early_stopped,
+                      partial=early_stopped)
+        if early_stopped:
+            report["reason"] = "success_impossible"
     if max_p99_ms is not None:
         report.update(p99_ms=p99_ns / 1_000_000 if p99_ns is not None else None,
                       max_p99_ms=max_p99_ms, p99_exceeded=tail_slow)
@@ -343,6 +403,10 @@ def render(report):
         extra += f"p99         {value} (limit {report['max_p99_ms']} ms)\n"
     if "max_error_pct" in report:
         extra += f"Error limit {report['max_error_pct']}%\n"
+    if report.get("early_stopped"):
+        extra += (f"Stopped     early: {report['completed_samples']} of "
+                  f"{report['requested_samples']} samples completed, "
+                  f"{report['skipped_samples']} skipped (statistics are partial)\n")
     return prefix + extra + (f"Readiness   {report['ready']}\n"
             f"Requests    {result}\n"
             f"Error rate  {errors}\n"
@@ -500,6 +564,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-error-pct", type=error_budget, metavar="PERCENT",
                         help="0 to 99.99 percent, replaces --min-pct")
     parser.add_argument("--min-pct", type=int)
+    parser.add_argument("--stop-when-impossible", action="store_true",
+                        help="stop scheduling samples once --min-pct is mathematically "
+                             "unreachable (single check; not with p95/p99/error budgets)")
     parser.add_argument("--max-p95-ms", type=int, help="block if p95 work duration exceeds this many milliseconds")
     parser.add_argument("--require-key", help="require a top-level or dot-path JSON key on work responses")
     parser.add_argument("--json-pointer", metavar="POINTER",
@@ -567,6 +634,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_suite(args, parser)
     if args.max_error_pct is not None and args.min_pct is not None:
         parser.error("choose --max-error-pct or --min-pct")
+    if args.stop_when_impossible and (
+            args.max_error_pct is not None or args.max_p95_ms is not None
+            or args.max_p99_ms is not None or args.baseline_port is not None
+            or args.demo == "drift" or args.interactive):
+        parser.error("--stop-when-impossible needs a single check without "
+                     "p95, p99 or error-budget limits")
     if args.max_p99_ms is not None and not 1 <= args.max_p99_ms <= 3600000:
         parser.error("max-p99-ms must be between 1 and 3600000")
     if (args.max_error_pct is not None or args.max_p99_ms is not None) and (
@@ -667,7 +740,8 @@ def main(argv: list[str] | None = None) -> int:
         return check(port, args.ready, args.work, args.samples, args.min_pct, args.require_key,
                      args.max_p95_ms, request=request, ready_retries=args.ready_retries,
                      ready_retry_delay_ms=args.ready_retry_delay_ms,
-                     concurrency=args.concurrency or 1, max_p99_ms=args.max_p99_ms, error_bps=args.max_error_pct)
+                     concurrency=args.concurrency or 1, max_p99_ms=args.max_p99_ms, error_bps=args.max_error_pct,
+                     stop_when_impossible=args.stop_when_impossible)
 
     def simulate(scenario: str) -> dict:
         service = LabService()

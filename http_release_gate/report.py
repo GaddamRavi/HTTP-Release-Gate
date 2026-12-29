@@ -87,6 +87,13 @@ def explain(report):
         return (f"Success fell by {report['drop_pp']:g} percentage points. "
                 f"The allowed drop is {report['max_drop_pp']} points.")
     reasons = []
+    if report.get("early_stopped"):
+        reasons.append(
+            f"Stopped early after {report['completed_samples']} of "
+            f"{report['requested_samples']} samples: success could no longer reach "
+            f"{report['minimum_pct']}%, so {report['skipped_samples']} samples were "
+            "skipped and the statistics are partial."
+        )
     if report["samples"] > 0 and report["outcomes"].get("transport_error") == report["samples"]:
         target = f"port {report['port']}" if report.get("port") else "the service"
         reasons.append(f"Could not connect to {target}. Is your app running?")
@@ -98,7 +105,8 @@ def explain(report):
             f"Error rate exceeded {report['max_error_pct']}% before rounding "
             f"(observed {report['error_pct']:g}%, {failed}/{report['samples']} requests)."
         )
-    elif "max_error_pct" not in report and report["outcomes"].get("ok", 0) * 100 < report["minimum_pct"] * report["samples"]:
+    elif ("max_error_pct" not in report and not report.get("early_stopped")
+            and report["outcomes"].get("ok", 0) * 100 < report["minimum_pct"] * report["samples"]):
         reasons.append(f"Success was {percent(report)}, below the required {report['minimum_pct']}%.")
     if report.get("drift"):
         reasons.append("Response shape drift: " + "; ".join(report["drift"][:5]) + ".")

@@ -209,6 +209,47 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 
 [This workflow](../examples/github-policy-review.yml) reviews a change of `gate.yml` in a pull request, with read access to the repository only. It takes the base policy from the base commit and both files as data. A finding ends with exit 1, so the check is red until a reviewer has looked at it: do not make it a required one if an intentional relaxation may merge. On `pull_request`, GitHub takes the workflow file from the pull request too, so have changes of `.github/workflows` approved with [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
 
+## Read the result in another tool
+
+`--format json-v1` prints the same result in a versioned form, in place of `--json`. The [v1 JSON Schema](policy-review-v1.schema.json) describes every field. It always has the same shape, for `k6` and `gate`, with one endpoint or several:
+
+```sh
+http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$d/checkout.ndjson" --format json-v1
+```
+
+The [output of this command](../examples/policy-review/review-v1.json) and that of a [review with several endpoints](../examples/policy-review/suite-review-v1.json) are in the repository. Shortened, with `base` and `proposed` left empty:
+
+```json
+{
+  "schema_version": 1,
+  "engine": "k6",
+  "review": "REVIEW",
+  "authorizes_deployment": false,
+  "findings": [
+    {
+      "match": "MATCHED",
+      "base_position": 1,
+      "proposed_position": 1,
+      "name": null,
+      "review": "REVIEW",
+      "recorded": {"check": null, "change": "NEWLY_ACCEPTED", "base": {}, "proposed": {}, "restorations": ["p(99)<=400 ms"]},
+      "synthetic": [{"kind": "sequence", "change": "NEWLY_ACCEPTED", "restorations": ["p(99)<=400 ms"]}]
+    }
+  ]
+}
+```
+
+- **`findings`** has one entry for each endpoint, in the order of the base policy with added endpoints last. A pair of k6 policies has exactly one entry.
+- **`recorded`** is the supplied run under both policies, also when they decide the same. It is `null` without `--evidence`.
+- **`synthetic`** holds made-up cases that the policies decide differently. A `sequence` gives the requests in order and which of them fail. A `response` names the check that differs. The list is `[]` when the bounded search found nothing.
+- **`restorations`** are settings that were put back alone and tested again: each blocks that case.
+- **Units:** names that end in `_ms` are milliseconds. A limit is text with its unit, such as `p(99)<=400 ms`. `rate` is a fraction of the requests and `min-pct` a percentage.
+- **A removed or added endpoint** is not compared, so it has no cases. Its missing position is `null`, and so is the `review` of an added one.
+- **`authorizes_deployment` is always `false`.** `NO_RELAXATION_FOUND` means that a bounded search found nothing. Never use it to approve a release.
+- The report holds limits, measurements, setting names, status codes, the `name` of an endpoint and the name of a manifest's check. It never holds a route, a URL, a tag, a header, a key, a body or a path. The exit codes are the same, and after exit 2 nothing is printed to standard output.
+
+**Compatibility.** Within version 1, a release may add fields, and new values of `kind`, `setting` and `outcome`: ignore the ones that you do not know. Removing or renaming a field, or changing its meaning or unit, makes a version 2 with a format name of its own. The schema refuses fields that it does not list, so validate a report with the schema of the release that wrote it. `--json` keeps its format and has no version.
+
 ## Where this fits
 
 Use k6 for traffic scenarios and run thresholds, an API monitor for recurring checks, a specification diff for contract changes and a rollout controller for traffic promotion. HTTP Release Gate can also check a local service directly. Its policy review holds the measurements fixed, changes the rules and tests individual restorations. To compare measurements from two builds under a fixed policy instead, use [compare](usage.md#compare-saved-reports).

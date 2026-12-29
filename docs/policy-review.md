@@ -39,13 +39,40 @@ Omit `--evidence` for synthetic examples alone. With `--json`, the optional `obs
 | `review` compares two policies | No relaxation found | Newly accepted recorded or synthetic case | Invalid or unsupported input |
 | `evaluate` applies one policy to saved evidence | PASS | BLOCK | Invalid input or report error |
 
-**Never use a successful review to approve a deployment.** The search tries selected boundary values, slow request counts and failure counts. It can miss cases and cannot prove equivalence. An intentional relaxation may be reasonable. Ask the reviewer to assess the concrete example. Keep the actual tests and release checks.
+**Never use a successful review to approve a deployment.** The search tries selected boundary values, slow request counts and failure counts. It can miss cases and cannot prove equivalence. An intentional relaxation may be reasonable. Ask the reviewer to assess the concrete example, using the [reviewer checklist](#reviewer-checklist-for-an-intentional-relaxation) below. Keep the actual tests and release checks.
 
 ```sh
 http-release-gate evaluate "$d/main.json" --count 20 --evidence "$d/checkout.ndjson" --json --junit result.xml
 ```
 
 This example prints a JSON decision, creates a JUnit failure and exits 1. Use a fresh output path on each run. Existing files are protected. Use `pr.json` to reproduce PASS. No requests are sent by either command.
+
+## Reviewer checklist for an intentional relaxation
+
+Not every weakened policy is accidental. Suppose the checkout team above meant to drop the p99 limit: p95 tightens from 250 ms to 200 ms, and `p(99)<=400` is removed on purpose because a rare slow tail is now acceptable. The same synthetic fixture shows what that decision buys and what it gives up. Run each command separately from the repository root:
+
+```sh
+d=examples/policy-review
+http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$d/checkout.ndjson"
+# exit 1: NEWLY_ACCEPTED — recorded run BLOCK under the old policy, PASS under the proposed one
+http-release-gate evaluate "$d/main.json" --count 20 --evidence "$d/checkout.ndjson"
+# exit 1: BLOCK, violated p(99)<=400 ms
+http-release-gate evaluate "$d/pr.json" --count 20 --evidence "$d/checkout.ndjson"
+# exit 0: PASS
+http-release-gate review k6 "$d/main.json" "$d/keep-p99.json" --count 20 --evidence "$d/checkout.ndjson"
+# exit 0: NO_RELAXATION_FOUND — restoring only p(99)<=400 makes both policies BLOCK again
+```
+
+The last command is the control: it reproduces the suggested restoration (keep the tighter p95, put the p99 limit back) and shows the recorded run blocks again. If the relaxation is intentional, that difference is the decision to approve — not a defect to fix quietly.
+
+Before approving an intentional relaxation, ask for:
+
+- [ ] **Use-case justification.** Why is the weaker rule acceptable now? Name the traffic, users or failure mode it stops protecting, in the PR description — "the gate was flaky" is not a justification.
+- [ ] **Reproducible measurements.** The `review` output (or saved JSON) for the old and proposed policies, plus the recorded evidence it replayed, so anyone can rerun the commands above and get the same exit codes.
+- [ ] **Compatibility.** What else reads this policy — other jobs, dashboards, alerts, a shared baseline? A relaxation that also changes what a downstream check enforces needs those owners in the review.
+- [ ] **Explicit human approval of the rule change itself.** A named reviewer approving the weaker rule, recorded separately from approving the code that carries it.
+
+Keep the three decisions separate. `review` compares two policies and reports whether the proposed one newly accepts a recorded or synthetic case (exit 1) or no relaxation was found in its bounded search (exit 0). `evaluate` applies one policy to saved evidence and returns PASS or BLOCK for that run. The actual deployment gate — live checks, tests and release approval — is a third thing, and neither command replaces it. In particular, **no-relaxation-found (review exit 0) is never automatic release approval**: the search can miss cases, and a policy that did not weaken can still be the wrong policy for the release.
 
 ## Use your own k6 data
 

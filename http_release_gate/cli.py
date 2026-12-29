@@ -1,6 +1,7 @@
 """Check a local HTTP service before promoting a build. Python 3.10+."""
 import argparse
 import json
+import re
 import sys
 import time
 from collections import Counter, deque
@@ -24,6 +25,7 @@ from .request import (
     Request,
     header_checks,
     item_bound,
+    json_pointer,
     parse_error_budget,
     parse_status_codes,
     path,
@@ -64,6 +66,19 @@ def _resolve_json_key(data: object, required_key: str) -> object:
     return current
 
 
+def _resolve_pointer(data: object, tokens: tuple[str, ...]) -> object:
+    """Walk RFC 6901 tokens, returning _MISSING if one leads nowhere."""
+    for token in tokens:
+        if isinstance(data, dict) and token in data:
+            data = data[token]
+        elif (isinstance(data, list) and re.fullmatch("0|[1-9][0-9]{0,8}", token)
+              and int(token) < len(data)):
+            data = data[int(token)]
+        else:
+            return _MISSING
+    return data
+
+
 def _make_connection(port: int, request: Request) -> HTTPConnection:
     timeout = request.timeout_ms / 1000
     if request.tls:
@@ -88,7 +103,8 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
     method = request.method
     if request.body is not None:
         headers["Content-Type"] = "application/json"
-    needs_json = required_key is not None or request.shape is not None or request.capture_shape
+    checks_value = required_key is not None or request.pointer is not None
+    needs_json = checks_value or request.shape is not None or request.capture_shape
     try:
         connection.request(method, endpoint, body=request.body, headers=headers)
         response = connection.getresponse()
@@ -122,8 +138,9 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
                 data = json.loads(body, parse_constant=reject_constant)
             except (ValueError, RecursionError):
                 return "invalid_json"
-            if required_key is not None:
-                actual = _resolve_json_key(data, required_key)
+            if checks_value:
+                actual = (_resolve_json_key(data, required_key) if required_key is not None
+                          else _resolve_pointer(data, request.pointer or ()))
                 if actual is _MISSING:
                     return "missing_key"
                 if request.expected_type is not None and not matches_field_type(actual, request.expected_type):
@@ -444,7 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--config", metavar="YAML", help="check a list of local GET endpoints")
     parser.add_argument("--timeout-ms", type=int, help="socket timeout in milliseconds (default 2000)")
     parser.add_argument("--expect-type", choices=FIELD_TYPES, help="required JSON type for --require-key")
-    parser.add_argument("--expect-json", help="exact JSON scalar for --require-key")
+    parser.add_argument("--expect-json", help="exact JSON scalar for --require-key or --json-pointer")
     parser.add_argument("--expect-content-type", help="required media type without parameters")
     parser.add_argument("--require-header", help="require one response header by name")
     parser.add_argument("--max-p95-increase-ms", type=int, help="allowed p95 increase over the baseline")
@@ -484,6 +501,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-pct", type=int)
     parser.add_argument("--max-p95-ms", type=int, help="block if p95 work duration exceeds this many milliseconds")
     parser.add_argument("--require-key", help="require a top-level or dot-path JSON key on work responses")
+    parser.add_argument("--json-pointer", metavar="POINTER",
+                        help="require an RFC 6901 path such as /items/0/state on one --route")
     parser.add_argument("--min-items", type=int, help="require the --require-key JSON array to have at least N items")
     parser.add_argument("--max-items", type=int, help="require the --require-key JSON array to have at most N items")
     parser.add_argument("--save-shape", metavar="FILE", help="save JSON response field names and types (no values)")
@@ -590,8 +609,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("choose different paths and a nonempty key if used")
     try:
         timeout = integer(args.timeout_ms if args.timeout_ms is not None else 2000, "timeout-ms", 60000)
-        if args.expect_json is not None and not args.require_key:
-            parser.error("--expect-json requires --require-key")
+        if args.json_pointer is not None and (not args.route or args.require_key is not None):
+            parser.error("--json-pointer needs --route and cannot be combined with --require-key")
+        if args.expect_json is not None and not args.require_key and args.json_pointer is None:
+            parser.error("--expect-json requires --require-key or --json-pointer")
         for flag, bound in (("--min-items", args.min_items), ("--max-items", args.max_items)):
             if bound is not None:
                 item_bound(bound, flag)
@@ -615,7 +636,8 @@ def main(argv: list[str] | None = None) -> int:
                           content_type=media, required_header=header,
                           expected_statuses=expected_statuses, shape=expected_shape,
                           ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape),
-                          min_items=args.min_items, max_items=args.max_items, expected_type=args.expect_type)
+                          min_items=args.min_items, max_items=args.max_items, expected_type=args.expect_type,
+                          pointer=json_pointer(args.json_pointer) if args.json_pointer is not None else None)
     except ValueError as exc:
         parser.error(str(exc))
     if args.interactive:

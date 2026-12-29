@@ -27,6 +27,7 @@ class Request:
     content_type: str | None = None
     required_header: str | None = None
     expected_type: str | None = None
+    pointer: tuple[str, ...] | None = field(default=None, repr=False)
 
 
 _TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]+"
@@ -51,6 +52,13 @@ def validate_field_type(kind, key, expected, minimum, maximum):
         raise ValueError("expect-json is incompatible with expect-type")
     if kind != "array" and (minimum is not None or maximum is not None):
         raise ValueError("array bounds require expect-type array when a type is specified")
+
+
+def json_pointer(value: str) -> tuple[str, ...]:
+    """Split an RFC 6901 pointer into its unescaped tokens. An empty pointer is the whole document."""
+    if (value and not value.startswith("/")) or re.search("~(?![01])", value):
+        raise ValueError("--json-pointer needs an RFC 6901 pointer such as /items/0/state")
+    return tuple(token.replace("~1", "/").replace("~0", "~") for token in value.split("/")[1:])
 
 
 def parse_status_codes(value: str) -> tuple[int, ...]:
@@ -114,6 +122,8 @@ def request_options(args):
         raise ValueError("use --method POST and --json-env together")
     if args.method == "HEAD" and args.require_key is not None:
         raise ValueError("--require-key cannot be used with --method HEAD")
+    if args.method == "HEAD" and args.json_pointer is not None:
+        raise ValueError("--json-pointer cannot be used with --method HEAD")
     authorization = body = tls = None
     if args.auth_env is not None:
         authorization = env_value(args.auth_env)

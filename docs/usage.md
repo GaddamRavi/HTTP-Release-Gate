@@ -138,7 +138,7 @@ An attempt that runs out of time closes its connection and is a failed `deadline
 | 1 | A check blocked the build | Hold promotion and inspect the explanation |
 | 2 | Invalid configuration or report write failure | Correct the job and rerun |
 
-The CLI prints text in a terminal and JSON when piped. Select `--format text`, `--format json`, `--format markdown` or [Prometheus](prometheus.md). Markdown prints a GitHub-flavored summary table for CI pull request comments, for one check or a `--config` suite. JSON includes ordered durations and one-based failure positions. Use `--html` with a new filename to create a standalone report. Reports omit URLs, authorization values and request and response bodies.
+The CLI prints text in a terminal and JSON when piped. Select `--format text`, `--format json`, `--format markdown` or [Prometheus](prometheus.md). Markdown prints a GitHub-flavored summary table for CI pull request comments, for one check or a `--config` suite. Prometheus covers [suites](prometheus.md#check-a-yaml-suite) too. JSON includes ordered durations and one-based failure positions. Use `--html` with a new filename to create a standalone report. Reports omit URLs, authorization values and request and response bodies.
 
 GitHub Actions writes a job summary and exposes `decision`, `enforced`, `success-pct`, `error-pct`, `p95-ms` and `p99-ms`. Numeric outputs are empty when readiness fails. The p99 output is also empty unless a p99 limit was set. By default a block fails the step.
 

@@ -86,8 +86,8 @@ jobs:
               if last and (last[0]['author'] or {}).get('login') not in ('ppsudipta', 'github-actions[bot]'):
                   text = last[0]['bodyText'].strip()
                   flags.append('check reply')
-                  if text == '/assign' and 'assignees' in item and not item['assignees']['totalCount']:
-                      flags.append('assignment requested')
+                  if text in ('/assign', '/claim', '/unassign') and 'assignees' in item:
+                      flags.append('assignment requested' if text != '/unassign' else 'withdrawal requested')
               if now - dt.datetime.fromisoformat(item["updatedAt"].replace("Z", "+00:00")) >= dt.timedelta(days=7):
                   flags.append('inactive 7+ days, consider a reminder')
               if flags:

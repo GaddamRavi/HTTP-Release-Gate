@@ -1,6 +1,6 @@
 # Proposal: decisions on single policy findings (#172)
 
-Status: steps 1 and 2 are done: the list of weakened rules and the deciding function, `tools/finding_decisions.py`. There is no command and no workflow yet, and nothing here authorizes a deployment.
+Status: all three steps are done: the list of weakened rules, the deciding function `tools/finding_decisions.py`, and the [example workflow](../../examples/github-policy-approvals.yml) with `tools/policy_approvals.py`. The [guide](../policy-review.md#decide-on-single-findings-in-a-pull-request) has the setup. Nothing here authorizes a deployment.
 
 ## Use case and scope
 
@@ -89,12 +89,12 @@ The result lists every finding with its state, and is `ALL_APPROVED` only when e
 | Workflow and tool version | Default branch, on `issue_comment` | no |
 | List of reviewers (`.github/policy-reviewers.yml`) | Default branch | no |
 | Base policy | Default branch | no |
-| Proposed policy | Head commit, read as data with `git show` | yes, this is what is reviewed |
+| Proposed policy | Head commit, read as data through GitHub's API | yes, this is what is reviewed |
 | Report and IDs | Made again by the trusted job in every run | no |
 | Author, time and edits of a comment | GitHub's API | no |
 
 - **The list of findings comes from this job only.** A `pull_request` workflow is taken from the pull request, so it could show a harmless text beside the ID of a harmful change. Its summary stays a hint.
-- **`issue_comment`** runs the workflow file of the default branch, also for pull requests from forks. `pull_request_target` is not needed, and no code of the pull request is checked out, installed or run.
+- **`issue_comment`** runs the workflow file of the default branch, also for pull requests from forks. `pull_request_target` is not needed, and nothing of the reviewed repository is checked out, installed or run.
 - **Two jobs.** One reads and decides with `contents: read` and `pull-requests: read`. The other publishes the finished text with `pull-requests: write`, and reads no policy. There is no secret besides `GITHUB_TOKEN`, whose comments start no new run.
 - **One run for each pull request at a time** (`concurrency`). GitHub may drop a waiting run for a newer one. The newer one reads all comments, so no decision is lost.
 - **Output:** IDs, positions, names of rules, numeric limits, states and numeric user IDs. No route, header, key, endpoint name or comment text.
@@ -109,6 +109,7 @@ The result lists every finding with its state, and is `ALL_APPROVED` only when e
 | The pull request adds its author to the list of reviewers | the list of the default branch counts |
 | A push while a job runs | the result names the commit that it is about, and #174 has to set its status on that commit |
 | The API fails, a page is missing, a file is invalid | exit 2, no state |
+| A command on a pull request that is closed or goes into another branch | exit 2, no state |
 
 ### What it cannot see
 

@@ -461,6 +461,45 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 
 [This example workflow](../examples/github-policy-review.yml) targets the proposed v1.2.0 release (`--markdown` is unreleased on main; wait for that version to be published or use a trusted source build). It reviews a change of `gate.yml` in a pull request, with read access to the repository only. It takes the base policy from the base commit and both files as data. A finding ends with exit 1, so the check is red until a reviewer has looked at it: do not make it a required one if an intentional relaxation may merge. On `pull_request`, GitHub takes the workflow file from the pull request too, so have changes of `.github/workflows` approved with [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
 
+## Decide on single findings in a pull request
+
+An approval of the whole pull request does not say that the reviewer saw the p99 limit go. With [this example workflow](../examples/github-policy-approvals.yml), a reviewer accepts or rejects each [weakened rule](#every-weakened-rule) of `gate.yml` by its ID, in comments on the pull request. It needs the proposed v1.2.0 release, the first one with `tools/policy_approvals.py`: wait for it, or pin a commit of main that you have read.
+
+1. Copy the workflow to `.github/workflows/` on the default branch. GitHub runs it from there, also for pull requests from forks.
+2. List the reviewers in `.github/policy-reviewers.yml` on the default branch, with the numeric ID of each account (`gh api users/LOGIN --jq .id`), since a login can change hands:
+
+   ```yaml
+   reviewers:
+     - 1001 # alice
+     - 1002 # bob
+   ```
+
+3. Have changes of both files approved with [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners). Whoever can change them can change who decides.
+
+The first line of a comment is the command. Lines after it are for people and are not read:
+
+| Command | Effect |
+| --- | --- |
+| `/policy findings` | Shows every finding with its ID and state. Anybody who can comment may ask. |
+| `/policy approve ID` | Accepts this finding. |
+| `/policy reject ID` | Blocks this finding, whatever others say, until the same reviewer revokes or approves. |
+| `/policy revoke ID` | Takes back one's own decision. |
+
+Each command gets a new comment with the state of all findings, for the commit that it names. A finding is `PENDING`, `APPROVED` or `REJECTED`:
+
+- **Who counts:** a user in the list who did not open the pull request and wrote none of its commits. Bots never count.
+- **A new commit ends every decision,** and so does a change of `gate.yml` on the default branch: the IDs are new, and an old one belongs to no finding.
+- **An edited comment** never approves. An edited `reject` still blocks.
+- **No state:** a closed pull request, one into another branch, a policy that `review gate` cannot compare or an incomplete answer of the API. The job fails and the comment says that no finding counts as approved.
+
+What it does not do:
+
+- It is no required check and approves no deployment. A pull request with a pending finding can be merged.
+- It stores nothing. A deleted `reject` leaves no trace, and an approval that it had overruled counts again.
+- It reads comments of the conversation only, not reviews or comments on lines of the diff.
+
+The [proposal](proposals/finding-approvals-172.md) has the trust boundary and each rule.
+
 ## Planned policy intelligence features (not implemented)
 
 Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work includes [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158).

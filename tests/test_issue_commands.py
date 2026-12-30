@@ -75,6 +75,18 @@ class IssueCommands(unittest.TestCase):
                 self.handle(self.event)
         self.assertFalse(self.writes)
 
+    def test_roadmap_mentions_are_not_claims(self):
+        self.timeline = [{"event": "cross-referenced", "source": {"issue": {"state": "open"}}},
+                         {"event": "cross-referenced", "source": {"issue": {"pull_request": {}, "state": "closed"}}}]
+        self.live[0]["body"] = self.comment["body"] = "/assign"
+        self.handle(self.event)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_active_pr_reference(self):
+        self.timeline = [{"event": "cross-referenced", "source": {"issue": {"pull_request": {}, "state": "open"}}}]
+        self.handle(self.event)
+        self.assertFalse(self.writes)
+
     def test_self_release_only(self):
         self.comment["body"] = "/unassign"
         self.live = [self.comment]

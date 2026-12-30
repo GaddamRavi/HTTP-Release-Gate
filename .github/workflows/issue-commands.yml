@@ -62,12 +62,16 @@ jobs:
                      e["created_at"] >= original["created_at"] for e in timeline):
                   return "Review newer assignment activity"
               if not release:
-                  if number == 166 or any(e["event"] in ("connected", "cross-referenced", "referenced")
-                                          for e in timeline):
-                      return "Review shared issue or existing references"
+                  if number == 166 or any(e["event"] in ("connected", "referenced") for e in timeline):
+                      return "Review shared issue or directly linked work"
+                  for entry in timeline:
+                      if entry["event"] == "cross-referenced":
+                          source = (entry.get("source") or {}).get("issue")
+                          if not source or ("pull_request" in source and source.get("state") != "closed"):
+                              return "Review active PR or unknown reference"
                   query = """query($n:Int!) {
                     repository(owner:"ppsudipta", name:"HTTP-Release-Gate") {
-                      issue(number:$n) { closedByPullRequestsReferences(first:1) { totalCount } }
+                      issue(number:$n) { closedByPullRequestsReferences(first:1, includeClosedPrs:true) { totalCount } }
                     }
                   }"""
                   response = api("graphql", "POST", query=query, variables={"n": number})

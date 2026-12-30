@@ -34,7 +34,7 @@ def get(path, fields=None, raw=False):
     for delay in (0, 3, 10):
         time.sleep(delay)
         result = subprocess.run(args, input=json.dumps(fields) if fields else None,
-                                text=True, capture_output=True, timeout=45)
+                                text=True, capture_output=True, timeout=45, check=False)
         if result.returncode == 0:
             if raw:
                 return result.stdout

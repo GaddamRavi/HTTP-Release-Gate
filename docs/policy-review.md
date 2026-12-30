@@ -149,6 +149,39 @@ printf '{"version": 1, "check": "checkout-smoke", "count": 20, "sha256": "%s"}\n
 
 Without these two options nothing changes.
 
+### Check who signed the manifest
+
+A job that takes its evidence from an artifact store or another workflow can ask for a signature too. The trusted job signs the manifest as an [artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) with [`actions/attest`](https://github.com/actions/attest), and `evaluate` or `review k6` checks it before any rule is applied:
+
+```sh
+http-release-gate evaluate main.json --count 20 --evidence checkout.ndjson \
+  --manifest checkout.manifest.json --check checkout-smoke \
+  --attestation checkout.sigstore.jsonl --trusted-root trusted_root.jsonl \
+  --producer producer.yml --producer-run 4711
+```
+
+`producer.yml` says who may sign, spelled as on GitHub. `gh api repos/example/shop --jq .id` prints the ID, which stays the same when a repository is renamed and is never given to another one:
+
+```yaml
+version: 1
+repository: example/shop
+repository-id: 1001
+workflow: .github/workflows/load-test.yml
+ref: refs/heads/main
+```
+
+- **Install the [GitHub CLI](https://cli.github.com/)** (`gh`, tried with 2.108.0) in that job and pin its version. It checks the signature, without a network and without your token. The Python package gets no new dependency.
+- **`--attestation`** is the bundle that `actions/attest` wrote or `gh attestation download` fetched. Keep its ending, `.json` or `.jsonl`.
+- **`--trusted-root`** is the output of `gh attestation trusted-root`. Make it yourself and keep it, like `producer.yml`, in the trusted revision. Never take either file from the pull request. New evidence fails after GitHub has changed its keys, until you make the file again.
+- **The three options belong together**, and need `--manifest`. A job that wants signed evidence passes them in its trusted workflow, so that a pull request cannot leave them out.
+- **`--producer-run` and `--producer-revision`** name the run and the full commit SHA. Without the run, an older run with a valid signature is accepted too. The output says which of the two was not checked.
+- **Self-hosted runners** are refused, since other jobs may share the machine.
+- Anything that does not match, and a `gh` that is missing or needs more than 30 seconds, exits 2. The message names the step and repeats nothing from a file or from `gh`. The limits are 1 MiB for the attestation, 256 KiB for the trust root and 4 KiB for `producer.yml`.
+
+With `--json`, `provenance` is `VERIFIED` with the repository, workflow, ref, run and commit, or `NOT_REQUESTED` for a manifest without these options.
+
+**A valid signature says who wrote the manifest. It approves nothing.** It does not say that the workflow measured the right service, and everyone who can change that workflow on the named ref can sign. Protect the branch, and let the job run no code of a pull request between the test and the signature. A public repository signs into a public log, which keeps the names of the repository and the workflow, the commit and the digest of the manifest for good, but not the evidence. The [design](proposals/signed-evidence-163.md) has the reasons.
+
 ## Replay a policy on earlier releases
 
 One run says little about a policy that has judged many releases. `review history` applies both policies to a fixed list of recorded runs. This [made-up fixture](../examples/policy-review/history/) in k6's format has three releases with 20 requests each:
@@ -530,7 +563,7 @@ The [output of this command](../examples/policy-review/review-v1.json) and that 
       "name": null,
       "review": "REVIEW",
       "weakened": null,
-      "recorded": {"check": null, "change": "NEWLY_ACCEPTED", "base": {}, "proposed": {}, "restorations": ["p(99)<=400 ms"]},
+      "recorded": {"check": null, "provenance": null, "change": "NEWLY_ACCEPTED", "base": {}, "proposed": {}, "restorations": ["p(99)<=400 ms"]},
       "synthetic": [{"kind": "sequence", "change": "NEWLY_ACCEPTED", "restorations": ["p(99)<=400 ms"]}]
     }
   ]
@@ -539,7 +572,7 @@ The [output of this command](../examples/policy-review/review-v1.json) and that 
 
 - **`findings`** has one entry for each endpoint, in the order of the base policy with added endpoints last. A pair of k6 policies has exactly one entry.
 - **`weakened`** lists [every weakened rule](#every-weakened-rule) of an endpoint. It is `null` for k6 policies.
-- **`recorded`** is the supplied run under both policies, also when they decide the same. It is `null` without `--evidence`.
+- **`recorded`** is the supplied run under both policies, also when they decide the same. It is `null` without `--evidence`. `provenance` in it says who [signed the manifest](#check-who-signed-the-manifest), and is `null` without a manifest.
 - **`synthetic`** holds made-up cases that the policies decide differently. A `sequence` gives the requests in order and which of them fail. A `response` names the check that differs. The list is `[]` when the bounded search found nothing.
 - **`restorations`** are settings that were put back alone and tested again: each blocks that case.
 - **`groups`** in a decision has the measurements of each [k6 group](#thresholds-for-one-group-of-requests), and is `[]` without groups.
@@ -574,7 +607,7 @@ Tool           http-release-gate 1.1.0
 Report         policy-review-v1
 
 File      SHA-256
-report    5fac39f1304dede35ff5060a13b5f911ff94a707f2b5a84b0ecba9c1af33f75d
+report    fcdc001c5c7b56694b6b1dbb061bde4379e44c3cafa8496fedf98cac5088a98c
 base      69568b95386ad8052be0f708e2266fc0597e9bb96ba28d5dff5448850b8f1980
 proposed  e0f3336774023e042a69555046e61545d4cfde48d1428043637aa3e827e72079
 manifest  ab5e496807de43622a20de967898f50f7a956803d285e231b7e42d7aac29cad0
@@ -589,7 +622,7 @@ approval                review-815
 ```
 
 - **Reports:** those that `review k6`, `review gate` and `review history` print with `--format json-v1`. Give `audit` the same policies and options. The number of requests comes from the manifest. Without a recorded run, repeat `--count`.
-- **A recorded run needs its [manifest](#tie-the-evidence-to-its-run)**, in the review too, so that the record can name its check.
+- **A recorded run needs its [manifest](#tie-the-evidence-to-its-run)**, in the review too, so that the record can name its check. A review of a [signed manifest](#check-who-signed-the-manifest) is refused for now, since `audit` does not check signatures.
 - **`--format json-v1`** prints the record with a [JSON Schema](policy-audit-v1.schema.json), and `--markdown` a summary for a job page. No time is written, so the same files and options give the same bytes.
 - **Exit codes:** 0 when the record was made, whatever the review found. 2 when a file is invalid or anything does not match, with nothing on standard output.
 

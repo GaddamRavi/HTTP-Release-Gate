@@ -10,6 +10,7 @@
       "proposed_position": 1,
       "name": null,
       "review": "REVIEW",
+      "weakened": null,
       "recorded": {
         "check": null,
         "change": "NEWLY_ACCEPTED",

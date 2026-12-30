@@ -282,6 +282,23 @@ Synthetic response | NEWLY_ACCEPTED | min-items | every request gets the same HT
 - With `--json`, the cases are in `response_examples`, which is absent when there are none. An entry gives the name of the `check`, the `status` code and the `outcome` under each policy. It never holds a header, a key, a type, a length or a body.
 - Every request of a case gets the same response at 0 ms. It shows what the check no longer stops, not how many such responses a success limit tolerates.
 
+### Every weakened rule
+
+A case shows one way in which a policy got weaker, not each of them. Where a policy drops `max-p99-ms: 400` and raises `max-error-pct` from 1 to 5, the search finds a case for the p99 limit and stops. With `--format json-v1`, `weakened` has both rules:
+
+```json
+[
+  {"check": "error-budget", "result": "LOOSER", "base": 1, "proposed": 5, "cases": []},
+  {"check": "max-p99-ms", "result": "REMOVED", "base": 400, "proposed": null, "cases": [1]}
+]
+```
+
+- **`result`:** `LOOSER` is a higher limit, a lower minimum, more statuses or `number` in place of `integer`. `REMOVED` is a check that the proposed policy does not have. `NOT_COMPARABLE` has no stricter side: another number of `samples`, another `require-key`, header, content type or type, and a type or length that now belongs to another `require-key`.
+- **`cases`** are the places in `synthetic`, counted from 1, of the cases that this rule blocks again when it is put back alone. `[]` means that the search found none, not that the change is harmless.
+- **Values** are what a live check applies, defaults included. `min-pct: 99` equals `max-error-pct: 1`: both are an `error-budget` of 1%. A key, a header, a content type and a type are never printed, so their values are `null`.
+- **Each rule is judged by itself.** A removed `max-p95-ms: 300` is listed also when the proposed policy has `max-p99-ms: 200`, which covers it.
+- The list changes neither the result nor the exit code. `--json` has it too, without `cases`, and leaves it out when it is empty.
+
 ### Policies with several endpoints
 
 Each endpoint is reviewed by itself, so a stricter one never hides a weaker one:
@@ -473,6 +490,7 @@ The [output of this command](../examples/policy-review/review-v1.json) and that 
       "proposed_position": 1,
       "name": null,
       "review": "REVIEW",
+      "weakened": null,
       "recorded": {"check": null, "change": "NEWLY_ACCEPTED", "base": {}, "proposed": {}, "restorations": ["p(99)<=400 ms"]},
       "synthetic": [{"kind": "sequence", "change": "NEWLY_ACCEPTED", "restorations": ["p(99)<=400 ms"]}]
     }
@@ -481,6 +499,7 @@ The [output of this command](../examples/policy-review/review-v1.json) and that 
 ```
 
 - **`findings`** has one entry for each endpoint, in the order of the base policy with added endpoints last. A pair of k6 policies has exactly one entry.
+- **`weakened`** lists [every weakened rule](#every-weakened-rule) of an endpoint. It is `null` for k6 policies.
 - **`recorded`** is the supplied run under both policies, also when they decide the same. It is `null` without `--evidence`.
 - **`synthetic`** holds made-up cases that the policies decide differently. A `sequence` gives the requests in order and which of them fail. A `response` names the check that differs. The list is `[]` when the bounded search found nothing.
 - **`restorations`** are settings that were put back alone and tested again: each blocks that case.
@@ -516,7 +535,7 @@ Tool           http-release-gate 1.1.0
 Report         policy-review-v1
 
 File      SHA-256
-report    279585d653a711cadc1ca8aaecc17768ac70d01730daeb93e7a83e4d2c11c877
+report    5fac39f1304dede35ff5060a13b5f911ff94a707f2b5a84b0ecba9c1af33f75d
 base      69568b95386ad8052be0f708e2266fc0597e9bb96ba28d5dff5448850b8f1980
 proposed  e0f3336774023e042a69555046e61545d4cfde48d1428043637aa3e827e72079
 manifest  ab5e496807de43622a20de967898f50f7a956803d285e231b7e42d7aac29cad0

@@ -106,6 +106,7 @@ class Policy:
     minimum: int | None = None
     checks: dict | None = None
     groups: tuple = ()  # the number of requests of each group
+    applied: dict | None = None  # what a live check applies, for each of environments.CHECKS
 
 
 # What a policy can want of the value at its `require-key`.
@@ -163,6 +164,7 @@ def k6(config, count, groups=None):
 def load_native(path):
     """The port with the readiness section, the endpoints and their policies, each in the supported subset."""
     # Use the native YAML parser, then narrow the scope to GETs with the response checks in CHECKS.
+    from http_release_gate.environments import effective
     from http_release_gate.suite import parse_policy, parse_readiness, read_yaml
 
     data = read_yaml(str(path))
@@ -191,7 +193,7 @@ def load_native(path):
         minimum = ep.minimum if ep.max_error_bps is None else None
         shape = (ep.expected_type, ep.min_items, ep.max_items)
         checks = dict(zip(CHECKS, (ep.expected_statuses, ep.content_type, ep.required_header, ep.key, *shape)))
-        policies.append(Policy("hrg", ep.samples, rules, minimum, checks))
+        policies.append(Policy("hrg", ep.samples, rules, minimum, checks, applied=effective(ep)))
     return (port, parse_readiness(data)), endpoints, policies
 
 
@@ -676,6 +678,12 @@ def review(before, after, evidence=None, manifest=None, groups=None):
         or any(row["change"] == "NEWLY_ACCEPTED" for row in responses)
     )
     results["review"] = "REVIEW" if flag else "NO_RELAXATION_FOUND"
+    if before.applied and after.applied:
+        from http_release_gate.environments import weakened
+
+        rules = weakened(before.applied, after.applied)
+        if rules:
+            results["weakened"] = rules
     return results
 
 
@@ -828,7 +836,15 @@ def case(row):
     }
 
 
-def finding(row):
+# How a restoration starts, where it is not the name of a check of environments.CHECKS.
+RESTORED = {"p(95)": "max-p95-ms", "p(99)": "max-p99-ms", "rate": "error-budget", "min-pct": "error-budget"}
+
+
+def restored_check(label):
+    return next((check for start, check in RESTORED.items() if label.startswith(start)), label.split()[0])
+
+
+def finding(row, native):
     """One endpoint of the versioned report. Every field is always there."""
     recorded = {"check": row.get("check")} | case(row["observed"]) if "observed" in row else None
     synthetic = [
@@ -844,12 +860,18 @@ def finding(row):
         {"kind": "response", "setting": example["check"], "status": example["status"]} | case(example)
         for example in row.get("response_examples", [])
     ]
+    blocked = [{restored_check(label) for label in example["restorations"]} for example in synthetic]
+    weakened = [
+        rule | {"cases": [i for i, checks in enumerate(blocked, 1) if rule["check"] in checks]}
+        for rule in row.get("weakened", [])
+    ]
     return {
         "match": row["match"],
         "base_position": row["base"],
         "proposed_position": row["proposed"],
         "name": row.get("name"),
         "review": row.get("review"),
+        "weakened": weakened if native else None,
         "recorded": recorded,
         "synthetic": synthetic,
     }
@@ -857,14 +879,13 @@ def finding(row):
 
 def versioned(result, entry):
     """The report that docs/policy-review-v1.schema.json describes. `entry` places a pair without a list of endpoints."""
+    rows = result.get("endpoints") or [{"match": "MATCHED"} | entry | result]
     return {
         "schema_version": 1,
         "engine": result["engine"],
         "review": result["review"],
         "authorizes_deployment": False,
-        "findings": [
-            finding(row) for row in result.get("endpoints") or [{"match": "MATCHED"} | entry | result]
-        ],
+        "findings": [finding(row, result["engine"] == "hrg") for row in rows],
     }
 
 

@@ -1,6 +1,6 @@
 # Proposal: decisions on single policy findings (#172)
 
-Status: design discussion only. No command, workflow, dependency or permission is introduced by this proposal, and nothing here authorizes a deployment.
+Status: steps 1 and 2 are done: the list of weakened rules and the deciding function, `tools/finding_decisions.py`. There is no command and no workflow yet, and nothing here authorizes a deployment.
 
 ## Use case and scope
 
@@ -65,8 +65,10 @@ A comment counts as a decision when all of this holds. The facts come from GitHu
 
 1. Its author is a user, not a bot, and the author's numeric ID is in the list of reviewers. A login can be renamed and taken by somebody else.
 2. The author did not open the pull request and is not the author or committer of one of its commits. Such an entry can be forged in Git, but that only takes a reviewer away.
-3. It was never edited (`lastEditedAt` is null). People with write access can edit the comments of others, and the author stays the same.
+3. It was never edited (`lastEditedAt` is null). People with write access can edit the comments of others, and the author stays the same. What an edited command still does is below.
 4. The first line matches exactly, and the ID is one of the current findings.
+
+**An edited command can only take something away.** An edited `approve` does not count, and an edited `reject` still blocks: a reviewer who corrects a typing error in their reason must not let the finding through. Any edited command also ends that reviewer's earlier approval of the finding, because it may have been the `revoke`. It never ends a rejection.
 
 The state of a finding follows from the **last** decision of each reviewer, in the order of the comment IDs. `revoke` takes back one's own decision only.
 
@@ -76,7 +78,7 @@ The state of a finding follows from the **last** decision of each reviewer, in t
 | No `reject`, at least one `approve` | `APPROVED` |
 | None, or all revoked | `PENDING` |
 
-The result lists every finding with its state, and is `ALL_APPROVED` only when each one is `APPROVED`. A pull request without findings is `NO_FINDINGS`, not approved. `authorizes_deployment` is always `false`.
+The result lists every finding with its state, and is `ALL_APPROVED` only when each one is `APPROVED`. Otherwise it is `REJECTED` when one of them is, and `PENDING` when none is. A pull request without findings is `NO_FINDINGS`, not approved. `authorizes_deployment` is always `false`.
 
 **Nothing is stored.** Each run reads all comments and works out the state anew. An event that arrives twice, late or in another order changes nothing, and two runs that read the same comments come to the same result.
 
@@ -102,7 +104,7 @@ The result lists every finding with its state, and is `ALL_APPROVED` only when e
 | A comment that says "approved by @alice" | not a command |
 | Approval by the author, a bot or somebody not in the list | ignored, counted as `not_eligible` |
 | Approval copied from another pull request or an older commit | ignored, counted as `stale_or_unknown` |
-| Approval that was edited | ignored, counted as `edited` |
+| Approval that was edited | no approval, counted as `edited` |
 | `/policy approve all`, two IDs, an ID in a quote | ignored, counted as `malformed` |
 | The pull request adds its author to the list of reviewers | the list of the default branch counts |
 | A push while a job runs | the result names the commit that it is about, and #174 has to set its status on that commit |
@@ -110,7 +112,8 @@ The result lists every finding with its state, and is `ALL_APPROVED` only when e
 
 ### What it cannot see
 
-- **A deleted or edited rejection.** Somebody with write access can remove one. That never makes an approval, but the approval of another reviewer counts again. Only the stored history of #173 can show it.
+- **A deleted `reject` or `revoke`,** or one that an edit turned into other text. Somebody with write access can do that. It makes no new approval, but one that it had overruled counts again: the approval of another reviewer, or an earlier one of the same reviewer. Only the stored history of #173 can show it.
+- **A commit without an account.** GitHub links a commit to a user by its e-mail address. A reviewer who commits with an unknown address keeps their vote.
 - **Who sits at the keyboard.** A stolen account is a reviewer.
 - **Administrators.** They can change the list and the workflow. [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) for both files asks a named person first.
 
@@ -145,6 +148,8 @@ One synthetic fixture: a repository, a pull request with two findings, reviewers
 | A approves 1 of another pull request or repository | `PENDING` | `PENDING` |
 | A approves 1 and 2, then edits the first comment | `PENDING` | `APPROVED` |
 | A approves 1, then is removed from the list | `PENDING` | `PENDING` |
+| A approves 1 and 2, B rejects 2, then edits that comment | `APPROVED` | `REJECTED` |
+| A approves 1, A revokes 1, then edits the second comment | `PENDING` | `PENDING` |
 
 Each case also runs with every comment delivered twice and in another order, and has to give the same bytes.
 

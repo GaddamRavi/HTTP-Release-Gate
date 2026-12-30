@@ -1,6 +1,6 @@
 # Proposal: signed evidence for a policy review (#163)
 
-Status: design discussion only. No command, dependency or runtime behavior is introduced by this proposal, and a valid signature never authorizes a deployment.
+Status: the check described here is in `evaluate` and `review k6` ([how to use it](../policy-review.md#check-who-signed-the-manifest)). The signed synthetic manifest and an example workflow are still to come. A valid signature never authorizes a deployment.
 
 ## Use case and scope
 

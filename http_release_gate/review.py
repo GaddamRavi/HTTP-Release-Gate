@@ -62,6 +62,10 @@ class Mismatch(ValueError):
     pass
 
 
+class Unproven(ValueError):
+    """The signature of the manifest does not hold. The text names the step and nothing from a file."""
+
+
 def parse_manifest(m, check):
     """What a trusted job says about one evidence file. It detects a mix-up and authenticates nothing by itself."""
     require(type(m) is dict and set(m) == {"version", "check", "count", "sha256"})
@@ -73,14 +77,20 @@ def parse_manifest(m, check):
     return m
 
 
-def read_manifest(path, check, count):
+def read_manifest(path, check, count, verify=None):
     with open(path, "rb") as f:
         raw = f.read(4097)
     require(len(raw) <= 4096)
+    signed = {"provenance": verify(raw)} if verify else {}
     m = parse_manifest(decode(raw), check)
     if m["count"] != count:
         raise Mismatch
-    return m
+    return m | signed
+
+
+def origin(manifest):
+    """What a result says about its evidence. NOT_REQUESTED: nobody asked who made the manifest."""
+    return {"check": manifest["check"], "provenance": manifest.get("provenance", {"status": "NOT_REQUESTED"})}
 
 
 @dataclass(frozen=True)
@@ -652,7 +662,7 @@ def review(before, after, evidence=None, manifest=None, groups=None):
     if evidence is not None:
         require(before.engine == "k6" and before.count == after.count)
         if manifest is not None:
-            results["check"] = manifest["check"]
+            results |= origin(manifest)
         values, bad, parts = observations(evidence, before.count, manifest, groups)
         results["observed"] = pair(before, after, values, bad, groups=parts)
     if before.groups:
@@ -725,6 +735,8 @@ def show_result(result):
         check = f" | {result['check']}" if "check" in result else ""
         print("Recorded data | " + result["observed"]["change"] + check)
         show(case(result["observed"]))
+        if signer(result):
+            print(signer(result))
     for change, row in result["examples"].items():
         print("Synthetic example | " + change + " | " + row["sequence"])
         show(case(row))
@@ -804,7 +816,8 @@ def markdown(result):
         else "The bounded search found nothing that only the proposed policy accepts.",
     ]
     if "check" in result:
-        parts.append(f"The recorded run is the one of the check {code(result['check'])}.")
+        about = f"The recorded run is the one of the check {code(result['check'])}."
+        parts.append(" ".join(filter(None, [about, signer(result, code)])))
     elif "observed" not in result:
         parts.append("No recorded run was compared. Every case here is made up.")
     if "endpoints" in result:
@@ -846,7 +859,8 @@ def restored_check(label):
 
 def finding(row, native):
     """One endpoint of the versioned report. Every field is always there."""
-    recorded = {"check": row.get("check")} | case(row["observed"]) if "observed" in row else None
+    about = {name: row.get(name) for name in ("check", "provenance")}
+    recorded = about | case(row["observed"]) if "observed" in row else None
     synthetic = [
         {
             "kind": "sequence",
@@ -910,12 +924,44 @@ def group_option(parser):
     )
 
 
+PRODUCER = ("attestation", "trusted_root", "producer", "producer_run", "producer_revision")
+
+
+def producer_options(parser):
+    parser.add_argument("--attestation", type=Path, help="Signature of the manifest, a .json or .jsonl file of GitHub")
+    parser.add_argument("--trusted-root", type=Path, help="Output of 'gh attestation trusted-root', kept by you")
+    parser.add_argument("--producer", type=Path, help="YAML file that says which workflow may sign the manifest")
+    parser.add_argument("--producer-run", metavar="ID", help="The workflow run that has to have signed it")
+    parser.add_argument("--producer-revision", metavar="SHA", help="The commit that run has to have used")
+
+
 def expected_manifest(args):
     require((args.manifest is None) == (args.check is None))
+    given = [getattr(args, name) is not None for name in PRODUCER]
+    require(all(given[:3]) or not any(given))
     if args.manifest is None:
+        require(not any(given))
         return None
     require(args.evidence is not None)
-    return read_manifest(args.manifest, args.check, args.count)
+    if not any(given):
+        return read_manifest(args.manifest, args.check, args.count)
+    from http_release_gate.provenance import verify
+
+    return read_manifest(args.manifest, args.check, args.count, lambda raw: verify(raw, args))
+
+
+def signer(result, style=str):
+    """A sentence about a verified signature, or nothing."""
+    m = result.get("provenance", {})
+    if m.get("status") != "VERIFIED":
+        return ""
+    unchecked = " and ".join({"run": "the run", "revision": "the commit"}[name] for name in m["not_checked"])
+    return (
+        f"The manifest was signed by {style(m['workflow'])} of {style(m['repository'])} on {style(m['ref'])}, "
+        f"run {m['run']}, commit {m['revision']}"
+        + (f" ({unchecked} not checked)" if unchecked else "")
+        + ". This approves nothing."
+    )
 
 
 def evaluate(argv):
@@ -927,6 +973,7 @@ def evaluate(argv):
     p.add_argument("--evidence", type=Path, required=True)
     group_option(p)
     manifest_options(p)
+    producer_options(p)
     p.add_argument("--junit", type=Path, help="Create a new JUnit XML report")
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
@@ -940,7 +987,7 @@ def evaluate(argv):
         blocked = result["decision"] == "BLOCK"
         result["failure_rate"] = bad / policy.count
         if manifest is not None:
-            result["check"] = manifest["check"]
+            result |= origin(manifest)
         if args.junit:
             suite = ET.Element("testsuite", name="k6", tests="1", failures=str(int(blocked)))
             case = ET.SubElement(suite, "testcase", name="Recorded HTTP thresholds")
@@ -950,6 +997,8 @@ def evaluate(argv):
                 ET.ElementTree(suite).write(output, encoding="utf-8", xml_declaration=True)
     except Mismatch:
         p.error(MISMATCH)
+    except Unproven as error:
+        p.error(f"{error}; no rule was applied")
     except INVALID:
         p.error("invalid policy or manifest, incomplete evidence or unavailable JUnit destination")
     if args.json:
@@ -964,6 +1013,8 @@ def evaluate(argv):
             "failures | violated:",
             ", ".join(result["violated"]) or "none",
         )
+        if signer(result):
+            print(signer(result))
     return int(blocked)
 
 
@@ -1046,6 +1097,7 @@ def main(argv=None):
     p.add_argument("--evidence", type=Path, help="k6 granular JSON output, one complete run (history: a folder)")
     group_option(p)
     manifest_options(p)
+    producer_options(p)
     p.add_argument("--differences", type=Path, help="YAML list of the intended differences between the environments")
     output = p.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true")
@@ -1056,6 +1108,8 @@ def main(argv=None):
         return compare_environments(p, args)
     if args.differences is not None:
         p.error("--differences belongs to the mode environments")
+    if args.mode != "k6" and any(getattr(args, name) is not None for name in PRODUCER):
+        p.error("--attestation, --trusted-root and the options for the producer belong to the mode k6")
     if args.mode == "coverage":
         return inventory_coverage(p, args)
     if args.mode in ("history", "mutations"):
@@ -1084,6 +1138,8 @@ def main(argv=None):
         p.error("gate mode needs the HTTP Release Gate package with YAML support")
     except Mismatch:
         p.error(MISMATCH)
+    except Unproven as error:
+        p.error(f"{error}; no rule was applied")
     except INVALID:
         p.error("unsupported policy, invalid manifest or invalid/incomplete evidence; review manually (see README)")
     if args.json:

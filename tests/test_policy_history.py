@@ -96,6 +96,7 @@ class PolicyHistoryTests(unittest.TestCase):
             args = ("--count", 20, "--evidence", RUNS / f"{run['release']}.ndjson", "--manifest", file)
             _, out, _ = self.main("k6", MAIN, PR, *args, "--check", "checkout-smoke", "--format", "json-v1")
             alone = json.loads(out)["findings"][0]["recorded"]
+            self.assertEqual(alone.pop("provenance"), {"status": "NOT_REQUESTED"})
             self.assertEqual(alone, {"check": "checkout-smoke"} | {key: row[key] for key in alone if key != "check"})
 
     def test_no_run_is_accepted_by_the_new_policy_alone(self):

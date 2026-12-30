@@ -14,3 +14,9 @@ On main, open **Actions → Maintainer digest → Run workflow** or inspect the 
 ## Handoff
 
 Keep the existing scheduler until a real digest has been compared with GitHub and a qualifying welcome has been observed. Never give a coding assistant a repository token. Optional Copilot Free work includes drafting synthetic test fixtures, examples and spelling corrections. Review the diff and run the checks in CONTRIBUTING.md before accepting suggestions. Keep security, publishing, approvals and merges under maintainer control.
+
+## Assignment confirmations
+
+**Confirm issue assignments** handles new GitHub issue assignment events for human contributors other than the repository owner. It checks the current assignee and skips locked or closed issues. A hidden assignment-event ID in the bot comment prevents duplicate acknowledgements on reruns. A later reassignment gets a fresh message. The workflow never selects volunteers, approves PRs or merges code.
+
+Assign through GitHub or the maintainer integration after checking earlier claims and linked work. Assignments made by another workflow with its default GITHUB_TOKEN generally do not trigger this workflow. If a confirmation is missing, check the Actions run and the thread before retrying. Keep technical answers separate from the acknowledgement.

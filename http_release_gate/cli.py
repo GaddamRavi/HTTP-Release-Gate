@@ -48,6 +48,8 @@ from .shape import (
 )
 from .suite import assertion, integer, parse_policy, parse_readiness, read_yaml, write_junit
 
+VERSION = "1.1.0"
+
 MAX_BODY = 65536
 MAX_WORK_BODY = 1024 * 1024
 
@@ -616,9 +618,10 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                      epilog="Use review to compare policies offline, evaluate to check saved k6 data, "
+                                     "audit to record what a review examined, "
                                      "init to generate YAML, --validate-config FILE to validate "
                                             "offline, or compare BASELINE CANDIDATE for saved reports.")
-    parser.add_argument("--version", action="version", version="http-release-gate 1.1.0")
+    parser.add_argument("--version", action="version", version=f"http-release-gate {VERSION}")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", metavar="YAML", help="check a list of local GET endpoints")
     parser.add_argument("--timeout-ms", type=int, help="socket timeout in milliseconds (default 2000)")
@@ -725,6 +728,9 @@ def main(argv: list[str] | None = None) -> int:
         from .review import evaluate
         from .review import main as review
         return (evaluate if argv[0] == "evaluate" else review)(argv[1:])
+    if argv[:1] == ["audit"]:
+        from .audit import main as audit
+        return audit(argv[1:])
     if argv[:1] == ["init"]:
         from .setup_policy import generate
         return generate(argv[1:])

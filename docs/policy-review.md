@@ -44,6 +44,7 @@ Omit `--evidence` for synthetic examples alone. With `--json`, the optional `obs
 | `review coverage` compares a native policy with [an inventory](#compare-a-policy-with-an-inventory) | Every requirement is configured | At least one is not | Invalid input |
 | `review environments` compares the native policies of [several environments](#compare-the-policies-of-several-environments) | No open difference | At least one that is not documented | Invalid input |
 | `evaluate` applies one policy to saved evidence | PASS | BLOCK | Invalid input or report error |
+| `audit` [records a saved review](#keep-a-record-of-a-review) and its files | The record was made | Never | Invalid input, or a report of other files |
 
 **Never use a successful review to approve a deployment.** The search tries selected boundary values, slow request counts and failure counts. It can miss cases and cannot prove equivalence. An intentional relaxation may be reasonable. Ask the reviewer to assess the concrete example, using the [reviewer checklist](#reviewer-checklist-for-an-intentional-relaxation) below. Keep the actual tests and release checks.
 
@@ -447,7 +448,7 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 
 Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work includes [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158).
 
-Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161), [audit records](https://github.com/ppsudipta/HTTP-Release-Gate/issues/162) and [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
+Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161) and [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
 
 ## Read the result in another tool
 
@@ -490,6 +491,65 @@ The [output of this command](../examples/policy-review/review-v1.json) and that 
 - The report holds limits, measurements, setting names, status codes, the `name` of an endpoint and the name of a manifest's check. It never holds a route, a URL, a tag, a header, a key, a body or a path. The exit codes are the same, and after exit 2 nothing is printed to standard output.
 
 **Compatibility.** Within version 1, a release may add fields, and new values of `kind`, `setting` and `outcome`: ignore the ones that you do not know. Removing or renaming a field, or changing its meaning or unit, makes a version 2 with a format name of its own. The schema refuses fields that it does not list, so validate a report with the schema of the release that wrote it. `--json` keeps its format and has no version.
+
+## Keep a record of a review
+
+A job log disappears, and a saved report does not say which files it is about. `audit` repeats a saved review and records what it was made from:
+
+```sh
+d=examples/policy-review
+run="--evidence $d/checkout.ndjson --manifest $d/checkout.manifest.json --check checkout-smoke"
+http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 $run --format json-v1 > review.json
+http-release-gate audit review.json "$d/main.json" "$d/pr.json" $run --run 4711 --approval review-815
+```
+
+```text
+AUDIT RECORD
+
+Verified
+Deployment     NOT_AUTHORIZED
+Review         REVIEW (k6)
+Recorded runs  1 newly accepted, 0 newly blocked, 0 same decision, 0 invalid
+Made-up cases  1 newly accepted, 1 newly blocked
+Check          checkout-smoke
+Tool           http-release-gate 1.1.0
+Report         policy-review-v1
+
+File      SHA-256
+report    279585d653a711cadc1ca8aaecc17768ac70d01730daeb93e7a83e4d2c11c877
+base      69568b95386ad8052be0f708e2266fc0597e9bb96ba28d5dff5448850b8f1980
+proposed  e0f3336774023e042a69555046e61545d4cfde48d1428043637aa3e827e72079
+manifest  ab5e496807de43622a20de967898f50f7a956803d285e231b7e42d7aac29cad0
+
+Release  Requests  Base                  Proposed  SHA-256 of the evidence
+-        20        BLOCK: p(99)<=400 ms  PASS      6ed3c119490988b4dbb25085cb7044b0361915431b93bb69c627b5383b7c094c
+
+Supplied, not verified
+run                     4711
+approval                review-815
+...
+```
+
+- **Reports:** those that `review k6`, `review gate` and `review history` print with `--format json-v1`. Give `audit` the same policies and options. The number of requests comes from the manifest. Without a recorded run, repeat `--count`.
+- **A recorded run needs its [manifest](#tie-the-evidence-to-its-run)**, in the review too, so that the record can name its check.
+- **`--format json-v1`** prints the record with a [JSON Schema](policy-audit-v1.schema.json), and `--markdown` a summary for a job page. No time is written, so the same files and options give the same bytes.
+- **Exit codes:** 0 when the record was made, whatever the review found. 2 when a file is invalid or anything does not match, with nothing on standard output.
+
+| Part of the record | Where it comes from |
+| --- | --- |
+| `sha256` | Computed from the bytes that were read, each file once |
+| `review`, `check` | Found again by `audit`. A report that differs in any value is refused |
+| `evaluations` | PASS or BLOCK of each policy on each recorded run, as `evaluate` gives it. Made-up cases are not here. The decision of a policy without a limit is `null` |
+| `invalid_inputs` | Runs of a history that have no decision, and why. Any other invalid input means that there is no record |
+| `supplied` | **Not verified:** copied from `--release`, `--revision`, `--run` and `--approval` |
+| `deployment` | Always `NOT_AUTHORIZED` |
+| `limitations` | What the record does not show, as fixed names. The text output explains each |
+
+- **An approval is a claim.** `--approval` names one that was given elsewhere, such as the ID of a pull request review. `audit` does not look it up. `null` means that none was named.
+- **Integrity:** the digests detect a mix-up or a later change of a file. They do not say who made a file, and anyone can write another record. Take the policies and the manifest from a trusted revision or job, and keep the record where the pull request cannot replace it.
+- **Versions:** only version 1 of a report is read. A later release can find other made-up cases, so make the record with the release that wrote the report. The record names its version.
+- **Retention:** a record has limits, decisions, digests and the names that you choose, but no route, URL, tag, header, body or endpoint name. It can be kept longer than the evidence, which stays private. To check a record again, you need all its files: once the evidence is deleted, only the digest is left. `audit` stores and uploads nothing.
+- **Limits:** 1 MiB for the report. The other files have the limits of the review.
 
 ## Where this fits
 

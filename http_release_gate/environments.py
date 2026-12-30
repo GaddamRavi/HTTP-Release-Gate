@@ -120,6 +120,32 @@ def strictest(check, values):
     return [name for name, value in values.items() if value == best]
 
 
+def shown(check, value):
+    """The value of a check as a report has it. None where it can be private or the check is absent."""
+    if value is None or check not in SHOWN:
+        return None
+    if check == "error-budget":
+        return value // 100 if value % 100 == 0 else value / 100
+    return value
+
+
+def weakened(base, proposed):
+    """The checks of one endpoint that `proposed` does not apply as strictly as `base`, each judged by itself."""
+    same_key, rows = base["require-key"] == proposed["require-key"], []
+    for check in CHECKS:
+        old, new = base[check], proposed[check]
+        comparable = check not in ON_A_KEY or same_key
+        if old is None or (comparable and old == new):
+            continue
+        best = strictest(check, {"base": old, "proposed": new}) if comparable and new is not None else []
+        if comparable and check == "expect-type" and {old, new} == {"integer", "number"}:
+            best = ["base" if old == "integer" else "proposed"]  # Each integer is a number.
+        if "proposed" not in best:
+            result = "REMOVED" if new is None else "LOOSER" if best else "NOT_COMPARABLE"
+            rows.append({"check": check, "result": result, "base": shown(check, old), "proposed": shown(check, new)})
+    return rows
+
+
 def judge(check, values, keys):
     """One check across the environments that have its endpoint. A value is None where the check is absent."""
     present = {name: value for name, value in values.items() if value is not None}
@@ -159,13 +185,11 @@ def compare(arguments, differences=None):
                 state = "NO_ENDPOINT"
             else:
                 state = "ABSENT" if value is None else "SET" if name in written else "DEFAULT"
-            if check == "error-budget" and value is not None:
-                value = value // 100 if value % 100 == 0 else value / 100
             cells.append(
                 {
                     "environment": name,
                     "state": state,
-                    "value": value if check in SHOWN else None,
+                    "value": shown(check, value),
                     "group": numbers.get(same.get(name)),
                 }
             )

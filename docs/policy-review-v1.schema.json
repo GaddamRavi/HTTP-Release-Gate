@@ -55,6 +55,7 @@
         "proposed_position",
         "name",
         "review",
+        "weakened",
         "recorded",
         "synthetic"
       ],
@@ -109,6 +110,17 @@
             }
           ],
           "description": "Null for an added endpoint: there is nothing to compare it with."
+        },
+        "weakened": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 11,
+          "items": {
+            "$ref": "#/$defs/weakened"
+          },
+          "description": "The checks of the base policy that the proposed one does not apply as strictly, each judged by itself. A check that another one still covers is listed too. Empty for a removed or added endpoint. Null for k6 policies, which are not compared this way."
         },
         "recorded": {
           "anyOf": [
@@ -174,6 +186,10 @@
             "review": {
               "const": "REVIEW"
             },
+            "weakened": {
+              "type": "array",
+              "maxItems": 0
+            },
             "recorded": {
               "type": "null"
             },
@@ -198,6 +214,10 @@
             "review": {
               "type": "null"
             },
+            "weakened": {
+              "type": "array",
+              "maxItems": 0
+            },
             "recorded": {
               "type": "null"
             },
@@ -207,6 +227,93 @@
           }
         }
       ]
+    },
+    "weakened": {
+      "type": "object",
+      "required": [
+        "check",
+        "result",
+        "base",
+        "proposed",
+        "cases"
+      ],
+      "properties": {
+        "check": {
+          "enum": [
+            "expect-status",
+            "error-budget",
+            "samples",
+            "max-p95-ms",
+            "max-p99-ms",
+            "expect-content-type",
+            "require-header",
+            "require-key",
+            "expect-type",
+            "min-items",
+            "max-items"
+          ],
+          "description": "The check of a live run. An error-budget is min-pct or max-error-pct."
+        },
+        "result": {
+          "enum": [
+            "LOOSER",
+            "REMOVED",
+            "NOT_COMPARABLE"
+          ],
+          "description": "LOOSER: a higher limit, a lower minimum, more statuses or `number` in place of `integer`. REMOVED: the proposed policy has no such check. NOT_COMPARABLE: neither side is stricter, or the value belongs to another require-key."
+        },
+        "base": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the base policy applies, defaults included: a limit, a percentage for an error-budget, or the statuses. Null for a key, a header, a content type or a type, whose value is never given."
+        },
+        "proposed": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the proposed policy applies. Null also when the check is absent."
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "The cases of `synthetic`, counted from 1, that the base value of this check, put back alone, blocks again. Empty when the bounded search found none."
+        }
+      },
+      "additionalProperties": false
     },
     "case": {
       "type": "object",

@@ -1,9 +1,9 @@
 name: Merge eligible pull requests
 on:
   schedule:
-    # Three daily opportunities at 00:07, 00:37 and 01:07 IST.
-    - cron: '37 18 * * *'
-    - cron: '7 19 * * *'
+    # Three daily opportunities at 22:07, 23:37 and 01:07 IST.
+    - cron: '37 16 * * *'
+    - cron: '7 18 * * *'
     - cron: '37 19 * * *'
 permissions: {}
 concurrency:
@@ -225,8 +225,11 @@ jobs:
 
           if __name__ == "__main__":
               ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
-              midnight = dt.datetime.now(ist).replace(hour=0, minute=0, second=0, microsecond=0)
-              since = midnight.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              now = dt.datetime.now(ist)
+              start = now.replace(hour=22, minute=0, second=0, microsecond=0)
+              if now < start:
+                  start -= dt.timedelta(days=1)
+              since = start.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
               limit = allowance(os.environ["WORKFLOW"], int(os.environ["GITHUB_RUN_ID"]), since)
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                   print(f"limit={limit}", file=output)

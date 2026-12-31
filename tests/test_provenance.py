@@ -261,7 +261,7 @@ class ProvenanceTests(unittest.TestCase):
             with self.subTest(options=options):
                 self.refused("invalid", *options)
         self.assertFalse(self.log.exists())
-        for mode in ("demo", "gate", "history", "mutations", "coverage", "environments"):
+        for mode in ("demo", "gate", "history", "mutations", "coverage", "environments", "guardrails"):
             with self.subTest(mode=mode), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as e:
                 R.main([mode, "--producer", "producer.yml"])
             self.assertEqual(e.exception.code, 2)

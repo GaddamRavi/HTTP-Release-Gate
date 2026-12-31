@@ -1,0 +1,14 @@
+port: 8001
+endpoints:
+  - name: search
+    route: /search?q=shoes
+    max-p95-ms: 300
+    require-key: items
+    expect-type: array
+    min-items: 1
+  - name: checkout
+    route: /checkout
+    max-error-pct: 5
+    max-p95-ms: 200
+  - name: health
+    route: /health

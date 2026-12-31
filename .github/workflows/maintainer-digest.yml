@@ -1,6 +1,9 @@
 name: Maintainer digest
 on:
   schedule:
+    # Three daily opportunities at 01:57, 03:47 and 09:17 IST.
+    - cron: '17 22 * * *'
+    - cron: '47 3 * * *'
     - cron: '27 20 * * *' # 01:57 IST, before the maintainer review
   workflow_dispatch:
 permissions:
@@ -10,7 +13,8 @@ permissions:
 concurrency: maintainer-digest
 jobs:
   report:
-    if: github.repository_id == '1503407516' && github.ref == 'refs/heads/main'
+    needs: daily-check
+    if: needs.daily-check.outputs.limit > 0 && github.repository_id == '1503407516' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -125,7 +129,8 @@ jobs:
           PY
 
   queue:
-    if: github.repository_id == '1503407516' && github.ref == 'refs/heads/main'
+    needs: daily-check
+    if: needs.daily-check.outputs.limit > 0 && github.repository_id == '1503407516' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -145,3 +150,67 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/triage.py
+
+  daily-check:
+    if: github.repository_id == '1503407516' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      limit: ${{ steps.check.outputs.limit }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: maintainer-digest.yml
+        run: |
+          python3 -I - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import subprocess
+
+          def read(path):
+              return json.loads(subprocess.check_output(
+                  ["gh", "api", "repos/ppsudipta/HTTP-Release-Gate/" + path], timeout=25))
+
+          def allowance(workflow, current, since):
+              runs = read(f"actions/workflows/{workflow}/runs?branch=main&created=%3E%3D{since}&per_page=100")
+              if runs["total_count"] != len(runs["workflow_runs"]):
+                  raise RuntimeError("Incomplete run history")
+              prior = False
+              for run in runs["workflow_runs"]:
+                  if run["id"] == current or run["event"] not in ("schedule", "workflow_dispatch"):
+                      continue
+                  if run["status"] != "completed":
+                      # Workflow concurrency serializes runs. A newer pending run waits its turn.
+                      if run["id"] < current:
+                          return 0
+                      continue
+                  prior = True
+                  if run["conclusion"] == "success":
+                      jobs = read(f"actions/runs/{run['id']}/jobs?per_page=100")
+                      if jobs["total_count"] != len(jobs["jobs"]):
+                          raise RuntimeError("Incomplete job history")
+                      done = {j["name"] for j in jobs["jobs"] if j["conclusion"] == "success"}
+                      required = {"merge"} if workflow == "reviewed-merges.yml" else {"report", "queue"}
+                      if required <= done:
+                          return 0
+              if prior and workflow == "reviewed-merges.yml":
+                  commits = read(f"commits?sha=main&since={since}&per_page=100")
+                  if len(commits) == 100:
+                      raise RuntimeError("Cannot verify remaining merge budget")
+                  return max(0, 20 - sum(len(c["parents"]) > 1 for c in commits))
+              return 20
+
+          if __name__ == "__main__":
+              ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+              midnight = dt.datetime.now(ist).replace(hour=0, minute=0, second=0, microsecond=0)
+              since = midnight.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              limit = allowance(os.environ["WORKFLOW"], int(os.environ["GITHUB_RUN_ID"]), since)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print(f"limit={limit}", file=output)
+              print("Work permitted" if limit else "Skipping duplicate or exhausted batch")
+          PY

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "HTTP Release Gate policy guardrails v1",
-  "description": "Output of `http-release-gate review guardrails --format json-v1`: whether a native policy meets the minimum requirements of a trusted file. Every field is always present. Nothing was measured.",
+  "description": "Output of `http-release-gate review guardrails --format json-v1`: whether a native policy meets the minimum requirements of a trusted file, and which violations a time-limited exception covers. Every field is always present. Nothing was measured.",
   "type": "object",
   "required": [
     "schema_version",
@@ -9,7 +9,10 @@
     "authorizes_deployment",
     "totals",
     "endpoints",
-    "without_guardrail"
+    "without_guardrail",
+    "evaluated_at",
+    "clock",
+    "exceptions"
   ],
   "properties": {
     "schema_version": {
@@ -18,10 +21,11 @@
     "review": {
       "enum": [
         "COMPLIANT",
+        "EXCEPTED",
         "VIOLATION",
         "NOT_COMPARABLE"
       ],
-      "description": "COMPLIANT: every requirement is met (exit 0). NOT_COMPARABLE: at least one cannot be compared, whatever the others say (exit 2). VIOLATION: at least one is not met (exit 1)."
+      "description": "COMPLIANT: every requirement is met (exit 0). EXCEPTED: an active exception covers each violation (exit 0). NOT_COMPARABLE: at least one cannot be compared, whatever the others say (exit 2). VIOLATION: at least one is not met and not covered (exit 1)."
     },
     "authorizes_deployment": {
       "const": false,
@@ -35,13 +39,14 @@
         "missing",
         "looser",
         "different",
-        "not_comparable"
+        "not_comparable",
+        "excepted"
       ],
       "properties": {
         "checks": {
           "type": "integer",
           "minimum": 1,
-          "description": "All checks of the report: the sum of the next five."
+          "description": "All checks of the report: the sum of `ok`, `missing`, `looser`, `different` and `not_comparable`."
         },
         "ok": {
           "type": "integer",
@@ -62,6 +67,11 @@
         "not_comparable": {
           "type": "integer",
           "minimum": 0
+        },
+        "excepted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of `missing`, `looser` and `different` an active exception covers."
         }
       },
       "additionalProperties": false
@@ -80,6 +90,30 @@
       "minimum": 0,
       "maximum": 20,
       "description": "How many endpoints of the policy the guardrail file does not name. Nothing is said about them."
+    },
+    "evaluated_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "description": "The UTC time at which the exceptions were judged. Null without an exception file."
+    },
+    "clock": {
+      "enum": [
+        "SYSTEM",
+        "AS_OF",
+        null
+      ],
+      "description": "SYSTEM: the clock of the machine. AS_OF: the time given with `--as-of`. Null without an exception file."
+    },
+    "exceptions": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/exception"
+      },
+      "description": "Each entry of the exception file, in its order. Empty without one."
     }
   },
   "additionalProperties": false,
@@ -126,7 +160,8 @@
         "required",
         "configured",
         "present",
-        "advice"
+        "advice",
+        "exception"
       ],
       "properties": {
         "check": {
@@ -172,6 +207,67 @@
             "null"
           ],
           "description": "What to change in the policy, in words. Null for OK."
+        },
+        "exception": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,64}$"
+            }
+          ],
+          "description": "The ID of the active exception that covers this violation. The result stays what it is without one."
+        }
+      },
+      "additionalProperties": false
+    },
+    "exception": {
+      "type": "object",
+      "required": [
+        "id",
+        "state",
+        "guardrail",
+        "check",
+        "owner",
+        "expires"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "state": {
+          "enum": [
+            "ACTIVE",
+            "EXPIRED",
+            "MISMATCHED",
+            "UNUSED"
+          ],
+          "description": "ACTIVE: it covers a violation. EXPIRED: `expires` is reached. MISMATCHED: no guardrail asks for this check at this route, the policy goes further than the entry permits, or it cannot be compared. UNUSED: the requirement is met without it."
+        },
+        "guardrail": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 20,
+          "description": "The position of the endpoint in the guardrail file, or null when no guardrail has this route."
+        },
+        "check": {
+          "$ref": "#/$defs/check/properties/check"
+        },
+        "owner": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "What the file says. It is no proof of an approval."
+        },
+        "expires": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "description": "The UTC time from which on it covers nothing."
         }
       },
       "additionalProperties": false

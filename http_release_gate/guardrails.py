@@ -1,6 +1,9 @@
 """Hold a native policy to minimum requirements from a trusted file. Nothing is requested or measured."""
 
+from datetime import datetime, timezone
+
 from http_release_gate.environments import CHECKS, ON_A_KEY, SHOWN, effective, shown, weakened
+from http_release_gate.guardrail_exceptions import DECLARED, STATES, apply, read_exceptions, stamp
 from http_release_gate.report import markdown_table
 from http_release_gate.review import code, require
 
@@ -77,12 +80,15 @@ def advice(check, result, value):
 
 def line(check, result, required, configured):
     values = {"required": shown(check, required), "configured": shown(check, configured), "present": configured is not None}
-    return {"check": check, "result": result, **values, "advice": advice(check, result, values["required"])}
+    return {"check": check, "result": result, **values, "advice": advice(check, result, values["required"]), "exception": None}
 
 
-def compare(guardrails, policy):
+def compare(guardrails, policy, exceptions=None, as_of=None):
+    """`as_of` is a UTC time that stands for the clock of the machine when it is asked whether an exception has expired."""
     trusted, proposed = read_guardrails(guardrails), read_policy(policy)
-    endpoints = []
+    entries = [] if exceptions is None else read_exceptions(exceptions, ("endpoint", *REQUIRED))
+    now = datetime.now(timezone.utc) if as_of is None else as_of
+    endpoints, judged = [], {}
     for number, (route, checks) in enumerate(trusted.items(), 1):
         position, configured = proposed.get(route, (None, None))
         rows = [line("endpoint", "MISSING" if configured is None else "OK", None, configured)]
@@ -93,16 +99,24 @@ def compare(guardrails, policy):
                 result = judge(check, weak[check], required, configured) if check in weak else "OK"
                 rows.append(line(check, result, value, configured[check]))
         endpoints.append({"guardrail": number, "policy": position, "checks": rows})
-    results = [row["result"] for entry in endpoints for row in entry["checks"]]
+        judged |= {(route, row["check"]): row for row in rows}
+    positions = {route: number for number, route in enumerate(trusted, 1)}
+    listed = apply(entries, now, positions, judged, {route: values for route, (_, values) in proposed.items()}, VIOLATIONS)
+    results = [row["result"] for row in judged.values()]
     totals = {result.lower(): results.count(result) for result in RESULTS}
-    violated = any(result in VIOLATIONS for result in results)
+    excepted = sum(row["exception"] is not None for row in judged.values())
+    violated = sum(result in VIOLATIONS for result in results) > excepted
+    verdict = "VIOLATION" if violated else "EXCEPTED" if excepted else "COMPLIANT"
     return {
         "schema_version": 1,
-        "review": "NOT_COMPARABLE" if totals["not_comparable"] else "VIOLATION" if violated else "COMPLIANT",
+        "review": "NOT_COMPARABLE" if totals["not_comparable"] else verdict,
         "authorizes_deployment": False,
-        "totals": {"checks": len(results)} | totals,
+        "totals": {"checks": len(results)} | totals | {"excepted": excepted},
         "endpoints": endpoints,
         "without_guardrail": len(proposed.keys() - trusted.keys()),
+        "evaluated_at": None if exceptions is None else stamp(now),
+        "clock": None if exceptions is None else "SYSTEM" if as_of is None else "AS_OF",
+        "exceptions": listed,
     }
 
 
@@ -112,7 +126,7 @@ def counted(result):
         f"{totals['checks']} checks at {len(result['endpoints'])} endpoints: {totals['ok']} ok, "
         f"{totals['missing']} missing, {totals['looser']} looser, {totals['different']} different, "
         f"{totals['not_comparable']} not comparable"
-    )
+    ) + (f" | {totals['excepted']} covered by an exception" if totals["excepted"] else "")
 
 
 def cells(row):
@@ -126,27 +140,50 @@ def cells(row):
         return f"{value}%" if row["check"] == "error-budget" else str(value)
 
     configured = text(row["configured"]) if row["present"] else "absent"
-    return [row["result"].lower().replace("_", " "), text(row["required"]), configured]
+    noted = f", excepted ({row['exception']})" if row["exception"] else ""
+    return [row["result"].lower().replace("_", " ") + noted, text(row["required"]), configured]
 
 
 def notes(result):
-    """What was left out."""
+    """What was left out, and what the exceptions are worth."""
     count = result["without_guardrail"]
-    return [f"Endpoints of the policy without a guardrail: {count}. Nothing was checked there."] if count else []
+    left_out = [f"Endpoints of the policy without a guardrail: {count}. Nothing was checked there."] if count else []
+    return left_out + ([DECLARED] if result["exceptions"] else [])
+
+
+def exception_rows(result):
+    """The exceptions as a table, with the ones that cover something first."""
+    columns = ["exception", "state", "guardrail", "check", "owner", "expires"]
+    order = sorted(result["exceptions"], key=lambda entry: STATES.index(entry["state"]))
+    return columns, [
+        [entry["id"], entry["state"].lower(), str(entry["guardrail"] or "none"), *(entry[name] for name in columns[3:])]
+        for entry in order
+    ]
+
+
+def judged_at(result):
+    return f"Exceptions at {result['evaluated_at']}, {'the clock of this machine' if result['clock'] == 'SYSTEM' else 'as asked for'}"
+
+
+def aligned(table):
+    widths = [max(map(len, column)) for column in zip(*table)]
+    return ["  " + "  ".join(text.ljust(width) for text, width in zip(row, widths)).rstrip() for row in table]
 
 
 def show_guardrails(result):
     print(f"{result['review']} | {counted(result)}")
     for entry in result["endpoints"]:
         table = [["check", "result", "required", "configured"], *([row["check"], *cells(row)] for row in entry["checks"])]
-        widths = [max(map(len, column)) for column in zip(*table)]
         where = "" if entry["policy"] is None else f", endpoint {entry['policy']} of the policy"
         print(f"\nguardrail {entry['guardrail']}{where}")
-        for columns in table:
-            print("  " + "  ".join(text.ljust(width) for text, width in zip(columns, widths)).rstrip())
+        print("\n".join(aligned(table)))
         for row in entry["checks"]:
             if row["advice"]:
                 print(f"  -> {row['check']}: {row['advice']}")
+    if result["exceptions"]:
+        columns, rows = exception_rows(result)
+        print(f"\n{judged_at(result)}")
+        print("\n".join(aligned([columns, *rows])))
     print()
     for text in [*notes(result), LIMITS]:
         print(text)
@@ -163,4 +200,7 @@ def markdown_guardrails(result):
     ]
     if rows:
         parts.append(markdown_table(["Guardrail", "Check", "Result", "Required", "Configured", "What to change"], rows))
+    if result["exceptions"]:
+        columns, rows = exception_rows(result)
+        parts += [f"{judged_at(result)}:", markdown_table([name.capitalize() for name in columns], rows)]
     return "\n\n".join([*parts, *notes(result), LIMITS])

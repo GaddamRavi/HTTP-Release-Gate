@@ -19,8 +19,8 @@ Fixes target the latest release line. Include the exact tag when reporting an ol
 
 - Use a separately pinned trusted CLI revision, trusted base policy and proposed policy files treated as data. Do not grant release secrets to contributor workflows.
 - Keep raw k6 artifacts private; tags and URLs can contain identifying or sensitive information. A manifest checksum detects mismatched bytes, not authenticity. Obtain check identity and evidence from a trusted CI run, not from a pull request.
-- Take the file for `review guardrails` and the workflow that runs it from the default branch, never from the pull request under review. See [where the guardrails come from](docs/policy-review.md#where-the-guardrails-come-from).
-- Future exceptions to guardrails, audit records and signed-evidence verification are [roadmap proposals](ROADMAP.md#planned-feature-backlog), not current security controls. Design optional provenance verification around independent trust and maintained verifiers, never custom cryptography. Report trust limitations and fail closed on invalid inputs.
+- Take the files for `review guardrails`, the one with exceptions included, and the workflow that runs it from the default branch, never from the pull request under review. See [where the guardrails come from](docs/policy-review.md#where-the-guardrails-come-from).
+- Audit records of reviewer decisions and signed-evidence verification are [roadmap proposals](ROADMAP.md#planned-feature-backlog), not current security controls. Design optional provenance verification around independent trust and maintained verifiers, never custom cryptography. Report trust limitations and fail closed on invalid inputs.
 - A review result, including no relaxation found, never approves deployment. Report suspected vulnerabilities privately rather than posting sensitive evidence in the community examples issue.
 
 ## Release review

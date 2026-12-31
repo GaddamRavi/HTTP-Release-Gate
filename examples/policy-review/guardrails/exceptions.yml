@@ -1,0 +1,16 @@
+version: 1
+exceptions:
+  - id: EX-12
+    route: /checkout
+    check: error-budget
+    allow: 5
+    reason: The new payment provider fails more often, see TICKET-12
+    owner: payments-team
+    expires: 2027-02-01T00:00:00Z
+  - id: EX-13
+    route: /checkout
+    check: max-p99-ms
+    allow: 600
+    reason: The new payment provider is slower, see TICKET-12
+    owner: payments-team
+    expires: 2027-02-01T00:00:00Z

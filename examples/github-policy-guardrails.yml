@@ -32,7 +32,9 @@ jobs:
             merged=$(git merge-tree --write-tree HEAD "$PROPOSED") &&
             git show "$merged:gate.yml" > "$RUNNER_TEMP/gate.yml" || status=2
           if [ "$status" -eq 0 ]; then
-            http-release-gate review guardrails guardrails.yml "$RUNNER_TEMP/gate.yml" --markdown > "$RUNNER_TEMP/summary.md" || status=$?
+            # The exceptions, if there are any, come from the default branch too.
+            if [ -e exceptions.yml ]; then set -- --exceptions exceptions.yml; fi
+            http-release-gate review guardrails guardrails.yml "$RUNNER_TEMP/gate.yml" "$@" --markdown > "$RUNNER_TEMP/summary.md" || status=$?
           fi
           if [ ! -s "$RUNNER_TEMP/summary.md" ]; then
             echo "### Policy guardrails: not possible. The merge has a conflict, or a file is missing or invalid." > "$RUNNER_TEMP/summary.md"

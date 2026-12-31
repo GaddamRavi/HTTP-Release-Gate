@@ -42,13 +42,18 @@ The **Contributor help** workflow answers the seven commands in CONTRIBUTING.md 
 ## Automatic merges
 
 At 01:57 IST daily, a separate scheduled workflow checks open PRs oldest first.
-It merges at most one per run so the next decision uses a fresh base.
+It merges up to 20 eligible PRs sequentially per run. The workflow snapshots
+candidate heads before merging, then checks live reviews, CI and merge status
+for each PR. It skips changed heads and paths touched earlier in the batch,
+including renames. It stops if main advances unexpectedly.
+CI results apply to each PR head. The job does not rerun CI on the combined tree.
+A strict up-to-date branch rule may require contributors to update their branches.
 The workflow requires no personal approval. GitHub-required reviews still apply.
 Use the `no-auto-merge` label to hold a PR. Keep security, permission,
 dependency, publishing, deployment and incompatible changes for manual handling.
 The path filter is an additional safeguard and cannot classify all code changes.
 
-The PR must include current main, have clean merge status, no outstanding review
+The PR must include main as of the start of the batch, have clean merge status, no outstanding review
 requests or unresolved threads, a successful status rollup and successful
 loopback-tests, kubernetes-gate, pr-summary and portable-cli jobs.
 Large or incomplete responses are held for review. The job reads metadata only

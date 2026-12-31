@@ -10,7 +10,7 @@ jobs:
   merge:
     if: github.repository_id == '1503407516' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
     permissions:
       contents: write
       pull-requests: write
@@ -25,6 +25,7 @@ jobs:
           python3 -I - <<'PY'
           import json
           import subprocess
+          import time
 
           ROOT = "repos/ppsudipta/HTTP-Release-Gate"
           REQUIRED = {"HTTP Release Gate": {"loopback-tests", "kubernetes-gate", "pr-summary"},
@@ -106,38 +107,57 @@ jobs:
           def live(n):
               return api("graphql", "POST", query=QUERY, variables={"n": n})["data"]["repository"]["pullRequest"]
 
-          def main():
+          def candidates():
               page = 1
+              numbers = {}
               while True:
                   pulls = api(f"{ROOT}/pulls?state=open&base=main&sort=created&direction=asc&per_page=100&page={page}")
                   for item in pulls:
-                      n = item["number"]
-                      pr = live(n)
-                      if not eligible(pr):
-                          continue
-                      sha = pr["headRefOid"]
-                      files = api(f"{ROOT}/pulls/{n}/files?per_page=100")
-                      if (len(files) != len(pr["files"]["nodes"]) or
-                              any(not safe(f.get("previous_filename", f["filename"])) for f in files)):
-                          continue
-                      if api(f"{ROOT}/compare/{pr['baseRefOid']}...{sha}?per_page=1")["status"] != "ahead":
-                          continue
-                      if not green(n, sha):
-                          continue
-                      last = live(n)
-                      if not eligible(last) or last["headRefOid"] != sha or last["baseRefOid"] != pr["baseRefOid"]:
-                          continue
-                      if api(ROOT + "/commits/main")["sha"] != pr["baseRefOid"]:
-                          return
-                      result = api(f"{ROOT}/pulls/{n}/merge", "PUT", sha=sha, merge_method="merge")
-                      if not result["merged"]:
-                          raise RuntimeError("Merge refused")
-                      print(f"Merged #{n} at {result['sha']}")
-                      return
+                      numbers[item["number"]] = item["head"]["sha"]
                   if len(pulls) < 100:
-                      print("No eligible pull requests")
-                      return
+                      return numbers
                   page += 1
+
+          def main():
+              initial = expected = api(ROOT + "/commits/main")["sha"]
+              touched = set()
+              count = 0
+              for n, sha in candidates().items():
+                  if count >= 20:
+                      break
+                  pr = live(n)
+                  for delay in (1, 2, 4):
+                      if not pr or pr["mergeStateStatus"] != "UNKNOWN":
+                          break
+                      time.sleep(delay)
+                      pr = live(n)
+                  if not eligible(pr) or pr["headRefOid"] != sha or pr["baseRefOid"] != expected:
+                      continue
+                  files = api(f"{ROOT}/pulls/{n}/files?per_page=100")
+                  paths = {f["filename"] for f in files}
+                  if len(files) != len(pr["files"]["nodes"]) or paths != {f["path"] for f in pr["files"]["nodes"]}:
+                      continue
+                  paths.update(f["previous_filename"] for f in files if "previous_filename" in f)
+                  if not all(map(safe, paths)) or touched.intersection(paths):
+                      continue
+                  if api(f"{ROOT}/compare/{initial}...{sha}?per_page=1")["status"] != "ahead":
+                      continue
+                  if not green(n, sha):
+                      continue
+                  last = live(n)
+                  if not eligible(last) or last["headRefOid"] != sha or last["baseRefOid"] != expected:
+                      continue
+                  if api(ROOT + "/commits/main")["sha"] != expected:
+                      print("Unexpected change to main, stopping batch")
+                      break
+                  result = api(f"{ROOT}/pulls/{n}/merge", "PUT", sha=sha, merge_method="merge")
+                  if not result["merged"]:
+                      raise RuntimeError("Merge refused")
+                  expected = result["sha"]
+                  touched.update(paths)
+                  count += 1
+                  print(f"Merged #{n} at {expected}")
+              print(f"Merged {count} of at most 20 eligible pull requests")
 
           if __name__ == "__main__":
               main()

@@ -46,6 +46,7 @@ The first 32 hexadecimal digits of the SHA-256 of this object, as JSON with sort
 
 - **The binding is in the ID.** A decision names nothing else, so it cannot count for another repository, pull request, commit, report or finding. After a push, the old IDs belong to no finding. No code has to remember to expire them.
 - **The base** is `gate.yml` at the tip of the default branch when the job runs, bound by its content. A merge that does not touch the policy keeps the decisions. One that does ends them.
+- **The proposed policy** is what a merge of the head commit into that tip leaves (`git merge-file` with the common ancestor). So a branch that is behind gets no finding for a change that the default branch made since. A conflict in `gate.yml` gives no state: it takes a new commit anyway.
 - **128 bits**, so that nobody can search for a commit whose finding gets the ID of an approved one. An ID of eight digits could be hit that way.
 
 ## Decisions
@@ -89,7 +90,7 @@ The result lists every finding with its state, and is `ALL_APPROVED` only when e
 | Workflow and tool version | Default branch, on `issue_comment` | no |
 | List of reviewers (`.github/policy-reviewers.yml`) | Default branch | no |
 | Base policy | Default branch | no |
-| Proposed policy | Head commit, read as data through GitHub's API | yes, this is what is reviewed |
+| Proposed policy | Head commit, read as data through GitHub's API and merged with the base policy | yes, this is what is reviewed |
 | Report and IDs | Made again by the trusted job in every run | no |
 | Author, time and edits of a comment | GitHub's API | no |
 
@@ -108,7 +109,7 @@ The result lists every finding with its state, and is `ALL_APPROVED` only when e
 | `/policy approve all`, two IDs, an ID in a quote | ignored, counted as `malformed` |
 | The pull request adds its author to the list of reviewers | the list of the default branch counts |
 | A push while a job runs | the result names the commit that it is about, and #174 has to set its status on that commit |
-| The API fails, a page is missing, a file is invalid | exit 2, no state |
+| The API fails, a page is missing, a file is invalid or has a conflict | exit 2, no state |
 | A command on a pull request that is closed or goes into another branch | exit 2, no state |
 
 ### What it cannot see

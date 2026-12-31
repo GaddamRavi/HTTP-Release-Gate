@@ -1,7 +1,7 @@
 """Work out which findings of a policy review the reviewers of a pull request approved or rejected (#172).
 
 `decide` is a pure function: no network, clock, environment or stored state. Its caller passes the facts that
-GitHub's API gives, and has to make the report itself, from the base policy and the policy of the head commit.
+GitHub's API gives, and has to make the report itself, from the base policy and the one that a merge leaves.
 See docs/proposals/finding-approvals-172.md.
 """
 import hashlib
@@ -56,7 +56,7 @@ def decide(repository_id, pull_request, commits, base_policy, report, reviewers,
     pull_request  {"number", "head_sha", "author_id"}
     commits       every commit of the pull request: {"sha", "author_id", "committer_id"}, None for no account
     base_policy   bytes of the policy at the tip of the default branch
-    report        bytes of the versioned report on that policy and the one of the head commit
+    report        bytes of the versioned report on that policy and the one that a merge of the head commit leaves
     reviewers     numeric user IDs, from the default branch
     comments      every comment: {"id", "author_id", "author_type", "last_edited_at", "body"}
     """

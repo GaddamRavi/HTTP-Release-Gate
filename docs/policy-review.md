@@ -520,10 +520,11 @@ The first line of a comment is the command. Lines after it are for people and ar
 
 Each command gets a new comment with the state of all findings, for the commit that it names. A finding is `PENDING`, `APPROVED` or `REJECTED`:
 
+- **What is compared:** `gate.yml` of the default branch with the one that a merge of the pull request leaves. A branch that is behind gets no finding for what the default branch changed since.
 - **Who counts:** a user in the list who did not open the pull request and wrote none of its commits. Bots never count.
 - **A new commit ends every decision,** and so does a change of `gate.yml` on the default branch: the IDs are new, and an old one belongs to no finding.
 - **An edited comment** never approves. An edited `reject` still blocks.
-- **No state:** a closed pull request, one into another branch, a policy that `review gate` cannot compare or an incomplete answer of the API. The job fails and the comment says that no finding counts as approved.
+- **No state:** a closed pull request, one into another branch, a policy that `review gate` cannot compare or that has a merge conflict, or an incomplete answer of the API. The job fails and the comment says that no finding counts as approved.
 
 What it does not do:
 

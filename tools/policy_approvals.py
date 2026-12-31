@@ -37,16 +37,20 @@ COMMENTS = PAGE.replace("NODES", "comments(first: 100, after: $after)").replace(
 )
 
 
+def fetch(url, data=None):
+    """One request to GitHub's API."""
+    headers = {"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}", "Content-Type": "application/json"}
+    with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=30) as response:
+        return json.load(response)
+
+
 def ask(query, **variables):
     """One request to the GraphQL API. A partial answer has `errors` and counts as none."""
     owner, name = os.environ["GITHUB_REPOSITORY"].split("/")
-    request = urllib.request.Request(
+    answer = fetch(
         os.environ.get("GITHUB_GRAPHQL_URL", "https://api.github.com/graphql"),
         json.dumps({"query": query, "variables": {"owner": owner, "name": name, **variables}}).encode(),
-        {"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}", "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        answer = json.load(response)
     require("errors" not in answer, "GitHub's API gave an error")
     return answer["data"]["repository"]
 
@@ -66,13 +70,38 @@ def pages(query, number, head, limit):
         after = page["pageInfo"]["endCursor"]
 
 
-def content(commit, path):
+def content(commit, path, required=True):
     """The bytes of a file at a commit, read as data."""
     blob = ask(FILE, file=f"{commit}:{path}")["object"]
+    if blob is None and not required:
+        return b""
     require(blob and blob.get("text") is not None, f"no text file {path} in the commit")
     require(not blob["isBinary"] and not blob["isTruncated"], f"{path} is not complete")
     require(blob["byteSize"] <= MAX_POLICY, f"{path} has more than {MAX_POLICY} bytes")
     return blob["text"].encode()
+
+
+def merged(tip, head, base):
+    """The policy that a merge leaves: a branch that is behind does not undo what the default branch changed since."""
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    # The second page leaves out the list of changed files.
+    compared = fetch(f"{api}/repos/{os.environ['GITHUB_REPOSITORY']}/compare/{tip}...{head}?per_page=1&page=2")
+    common = content(compared["merge_base_commit"]["sha"], POLICY, required=False)
+    # A branch from before the first policy has none.
+    proposed = content(head, POLICY, required=bool(common))
+    with tempfile.TemporaryDirectory() as work:
+        paths = [Path(work, name) for name in ("base", "common", "proposed")]
+        for path, policy in zip(paths, (base, common, proposed), strict=True):
+            path.write_bytes(policy)
+        run = subprocess.run(
+            ["git", "merge-file", "-p", *map(str, paths)],
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+    require(run.returncode == 0, f"{POLICY} has a conflict with the default branch")
+    return run.stdout
 
 
 def account(actor):
@@ -124,7 +153,7 @@ def collect(number):
             for commit in commits
         ],
         base,
-        review(base, content(head, POLICY)),
+        review(base, merged(tip, head, base)),
         reviewers(content(tip, REVIEWERS)),
         [
             {

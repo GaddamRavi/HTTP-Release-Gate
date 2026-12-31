@@ -39,12 +39,12 @@ Use a recent successful report only when the baseline predates the last complete
 
 The **Contributor help** workflow answers the seven commands in CONTRIBUTING.md on open issues only. It never runs contributor code. At 01:17 IST it checks up to five eligible reminders per day, once per assignment after seven quiet days. It skips shared, locked, blocked, deferred or sensitive work, owner and bot assignments, long discussions, visible PR work, and outstanding questions ending in a question mark from the current assignee. It never closes or reassigns issues. Disable this workflow to pause both features. Missed or edited commands can be posted as a fresh comment.
 
-## Reviewed merges
+## Automatic merges
 
 At 01:57 IST daily, a separate scheduled workflow checks open PRs oldest first.
 It merges at most one per run so the next decision uses a fresh base.
-The owner must review the full change and approve the current head. Reserve approval
-for in-scope work with no outstanding concerns. Keep security, permission,
+The workflow requires no personal approval. GitHub-required reviews still apply.
+Use the `no-auto-merge` label to hold a PR. Keep security, permission,
 dependency, publishing, deployment and incompatible changes for manual handling.
 The path filter is an additional safeguard and cannot classify all code changes.
 
@@ -52,6 +52,6 @@ The PR must include current main, have clean merge status, no outstanding review
 requests or unresolved threads, a successful status rollup and successful
 loopback-tests, kubernetes-gate, pr-summary and portable-cli jobs.
 Large or incomplete responses are held for review. The job reads metadata only
-and sends the reviewed head SHA to the merge API. Branch protections still apply.
+and sends the checked head SHA to the merge API. Branch protections still apply.
 A merge using GITHUB_TOKEN may not trigger downstream push workflows.
 No issues are created by this job. The maintainer digest remains read-only.

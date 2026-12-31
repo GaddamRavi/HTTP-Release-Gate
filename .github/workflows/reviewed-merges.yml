@@ -1,4 +1,4 @@
-name: Merge reviewed pull requests
+name: Merge eligible pull requests
 on:
   schedule:
     - cron: '27 20 * * *'
@@ -36,7 +36,8 @@ jobs:
                 reviewRequests(first:1) { totalCount }
                 reviewThreads(first:100) { pageInfo { hasNextPage } nodes { isResolved } }
                 latestReviews(first:100) { pageInfo { hasNextPage }
-                  nodes { author { login } state commit { oid } } }
+                  nodes { state } }
+                labels(first:100) { pageInfo { hasNextPage } nodes { name } }
                 commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
                 files(first:100) { pageInfo { hasNextPage } nodes { path } }
               }
@@ -59,7 +60,7 @@ jobs:
                       or pr["mergeStateStatus"] != "CLEAN" or pr["reviewRequests"]["totalCount"]
                       or pr["reviewDecision"] not in (None, "APPROVED")):
                   return False
-              if any(pr[k]["pageInfo"]["hasNextPage"] for k in ("reviewThreads", "latestReviews", "files")):
+              if any(pr[k]["pageInfo"]["hasNextPage"] for k in ("reviewThreads", "latestReviews", "files", "labels")):
                   return False
               if any(not t["isResolved"] for t in pr["reviewThreads"]["nodes"]):
                   return False
@@ -67,8 +68,9 @@ jobs:
               reviews = pr["latestReviews"]["nodes"]
               if any(r["state"] == "CHANGES_REQUESTED" for r in reviews):
                   return False
-              if not any((r["author"] or {}).get("login") == "ppsudipta" and r["state"] == "APPROVED"
-                         and (r["commit"] or {}).get("oid") == sha for r in reviews):
+              holds = {"hold", "do not merge", "do-not-merge", "blocked", "security", "dependencies",
+                       "manual review", "breaking change", "breaking-change", "no-auto-merge"}
+              if any(label["name"].lower() in holds for label in pr["labels"]["nodes"]):
                   return False
               commit = pr["commits"]["nodes"][-1]["commit"]
               return (commit["oid"] == sha and (commit["statusCheckRollup"] or {}).get("state") == "SUCCESS"

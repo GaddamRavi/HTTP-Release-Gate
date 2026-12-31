@@ -47,11 +47,6 @@ class AutomationTest(unittest.TestCase):
         def connection(*nodes):
             return {"nodes": list(nodes), "pageInfo": {"hasNextPage": False}}
 
-        self.review = {
-            "author": {"login": "ppsudipta"},
-            "state": "APPROVED",
-            "commit": {"oid": "a"},
-        }
         self.pr = {
             "state": "OPEN",
             "isDraft": False,
@@ -62,10 +57,16 @@ class AutomationTest(unittest.TestCase):
             "reviewDecision": None,
             "reviewRequests": {"totalCount": 0},
             "reviewThreads": connection(),
-            "latestReviews": connection(self.review),
+            "latestReviews": connection(),
+            "labels": connection(),
             "files": connection({"path": "README.md"}),
             "commits": connection({"commit": {"oid": "a", "statusCheckRollup": {"state": "SUCCESS"}}}),
         }
+
+    def test_no_owner_approval_needed(self):
+        self.assertTrue(self.ns["eligible"](self.pr))
+        self.pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "PENDING"
+        self.assertFalse(self.ns["eligible"](self.pr))
 
     def test_holds(self):
         eligible = self.ns["eligible"]
@@ -74,12 +75,16 @@ class AutomationTest(unittest.TestCase):
             {"isDraft": True},
             {"mergeStateStatus": "BLOCKED"},
             {"reviewDecision": "CHANGES_REQUESTED"},
+            {"reviewDecision": "REVIEW_REQUIRED"},
             {"reviewRequests": {"totalCount": 1}},
         ):
             self.assertFalse(eligible(dict(self.pr, **change)))
-        self.review["commit"]["oid"] = "stale"
+        self.pr["latestReviews"]["nodes"].append({"state": "CHANGES_REQUESTED"})
         self.assertFalse(eligible(self.pr))
-        self.review["commit"]["oid"] = "a"
+        self.pr["latestReviews"]["nodes"].clear()
+        self.pr["labels"]["nodes"].append({"name": "no-auto-merge"})
+        self.assertFalse(eligible(self.pr))
+        self.pr["labels"]["nodes"].clear()
         self.pr["reviewThreads"]["nodes"].append({"isResolved": False})
         self.assertFalse(eligible(self.pr))
         for path in (".github/workflows/x.yml", "pyproject.toml", "src/security.py"):

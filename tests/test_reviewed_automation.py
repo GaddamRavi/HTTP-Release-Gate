@@ -118,7 +118,8 @@ class AutomationTest(unittest.TestCase):
         for head in ("changed", "a"):
             api = Mock(
                 side_effect=[
-                    [{"number": 1}],
+                    {"sha": "b"},
+                    [{"number": 1, "head": {"sha": "a"}}],
                     [{"filename": "README.md"}],
                     {"status": "ahead"},
                     {"sha": "b"},
@@ -135,3 +136,38 @@ class AutomationTest(unittest.TestCase):
             self.assertEqual(len(writes), int(head == "a"))
             if writes:
                 self.assertEqual(writes[0].kwargs["sha"], "a")
+
+    def test_batch(self):
+        for overlap, external, limit in ((False, False, 20), (True, False, 1), (False, True, 1)):
+            self.check_batch(overlap, external, limit)
+
+    def check_batch(self, overlap, external, limit):
+        merged = []
+
+        def live(n):
+            pr = dict(self.pr, headRefOid=str(n), baseRefOid=str(len(merged)))
+            pr["files"] = {"nodes": [{"path": f"{n}.md"}], "pageInfo": {"hasNextPage": False}}
+            pr["commits"] = {"nodes": [{"commit": {"oid": str(n), "statusCheckRollup": {"state": "SUCCESS"}}}]}
+            return pr
+
+        def api(path, method="GET", **data):
+            if path.endswith("/commits/main"):
+                return {"sha": "outside" if external and merged else str(len(merged))}
+            if "/pulls?" in path:
+                return [{"number": i, "head": {"sha": str(i)}} for i in range(1, 24)]
+            if "/compare/0..." in path:
+                return {"status": "ahead"}
+            n = int(path.split("/")[-2])
+            if path.endswith("/files?per_page=100"):
+                file = {"filename": f"{n}.md"}
+                if overlap and n > 1:
+                    file["previous_filename"] = "1.md"
+                return [file]
+            self.assertEqual(method, "PUT")
+            self.assertEqual(data["sha"], str(n))
+            merged.append(n)
+            return {"merged": True, "sha": str(len(merged))}
+
+        self.ns.update(api=api, live=live, green=lambda n, _sha: n != 3)
+        self.ns["main"]()
+        self.assertEqual(merged, [n for n in range(1, 24) if n != 3][:limit])

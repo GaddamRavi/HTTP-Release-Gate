@@ -109,7 +109,17 @@ class AutomationTest(unittest.TestCase):
             else {"total_count": len(runs), "workflow_runs": runs}
         )
         self.assertTrue(self.ns["green"](1, "a"))
-        jobs[0]["conclusion"] = "skipped"
+        summary = next(j for j in jobs if j["name"] == "pr-summary")
+        summary["conclusion"] = "skipped"
+        self.assertFalse(self.ns["green"](1, "a"))
+        runs[0]["head_repository"] = {"id": 1503407516}
+        self.assertFalse(self.ns["green"](1, "a"))
+        runs[0]["head_repository"] = {"id": 123}
+        self.assertTrue(self.ns["green"](1, "a"))
+        summary["conclusion"] = "failure"
+        self.assertFalse(self.ns["green"](1, "a"))
+        summary["conclusion"] = "skipped"
+        next(j for j in jobs if j["name"] == "loopback-tests")["conclusion"] = "skipped"
         self.assertFalse(self.ns["green"](1, "a"))
         runs[0]["conclusion"] = "failure"
         self.assertFalse(self.ns["green"](1, "a"))

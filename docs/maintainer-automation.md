@@ -55,7 +55,9 @@ The path filter is an additional safeguard and cannot classify all code changes.
 
 The PR must include main as of the start of the batch, have clean merge status, no outstanding review
 requests or unresolved threads, a successful status rollup and successful
-loopback-tests, kubernetes-gate, pr-summary and portable-cli jobs.
+loopback-tests, kubernetes-gate and portable-cli jobs. The pr-summary job must
+also succeed unless GitHub explicitly marks it skipped on a confirmed fork run.
+The summary posts comments and is restricted to same-repository contributions.
 Large or incomplete responses are held for review. The job reads metadata only
 and sends the checked head SHA to the merge API. Branch protections still apply.
 A merge using GITHUB_TOKEN may not trigger downstream push workflows.

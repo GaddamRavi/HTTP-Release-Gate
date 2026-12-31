@@ -1,10 +1,10 @@
 name: Merge eligible pull requests
 on:
   schedule:
-    # Three daily opportunities at 01:57, 03:47 and 09:17 IST.
-    - cron: '17 22 * * *'
-    - cron: '47 3 * * *'
-    - cron: '27 20 * * *'
+    # Three daily opportunities at 00:07, 00:37 and 01:07 IST.
+    - cron: '37 18 * * *'
+    - cron: '7 19 * * *'
+    - cron: '37 19 * * *'
 permissions: {}
 concurrency:
   group: reviewed-merges

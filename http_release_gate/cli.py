@@ -108,7 +108,8 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
     owns_connection = connection is None
     if connection is None:
         connection = _make_connection(port, request)
-    headers = {"Connection": "keep-alive" if request.keep_alive and not owns_connection else "close"}
+    headers = dict(request.headers)
+    headers["Connection"] = "keep-alive" if request.keep_alive and not owns_connection else "close"
     if request.authorization is not None:
         headers["Authorization"] = request.authorization
     method = request.method
@@ -658,6 +659,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--https", action="store_true", help="verify HTTPS on 127.0.0.1")
     parser.add_argument("--ca-file", help="CA bundle for HTTPS, in PEM format")
     parser.add_argument("--auth-env", metavar="NAME", help="environment variable holding the Authorization header")
+    parser.add_argument("--header-env", action="append", default=[], metavar="NAME=VARIABLE",
+                        help="set a work request header from an environment variable (repeatable)")
     parser.add_argument("--method", choices=["GET", "HEAD", "POST"], default="GET")
     parser.add_argument("--json-env", metavar="NAME", help="environment variable holding a repeatable JSON POST body")
     parser.add_argument("--samples", type=int, help="1 to 100 requests (default 20 GET/HEAD or 1 POST)")

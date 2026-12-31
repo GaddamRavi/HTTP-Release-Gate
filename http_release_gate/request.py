@@ -23,6 +23,7 @@ class Request:
     capture_shape: bool = False
     tls: ssl.SSLContext | None = None
     authorization: str | None = field(default=None, repr=False)
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     body: bytes | None = field(default=None, repr=False)
     method: str = "GET"
     content_type: str | None = None
@@ -33,6 +34,51 @@ class Request:
 
 
 _TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]+"
+_RESERVED_HEADERS = frozenset({
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "host",
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "via",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "upgrade",
+    "proxy-connection",
+    "expect",
+})
+
+
+def parse_header_envs(entries, *, has_body: bool = False) -> tuple[tuple[str, str], ...]:
+    """Parse repeatable NAME=VARIABLE entries, rejecting invalid, duplicate, or reserved headers."""
+    seen: set[str] = set()
+    parsed: list[tuple[str, str]] = []
+    for entry in entries:
+        name, sep, var = entry.partition("=")
+        if not sep or not re.fullmatch(_TOKEN, name):
+            raise ValueError("--header-env requires NAME=VARIABLE with a valid HTTP header name")
+        lower = name.lower()
+        if lower in _RESERVED_HEADERS:
+            raise ValueError(f"header {name} is reserved")
+        if has_body and lower == "content-type":
+            raise ValueError("Content-Type cannot be overridden for JSON POST requests")
+        if lower in seen:
+            raise ValueError(f"duplicate header: {name}")
+        seen.add(lower)
+        value = env_value(var)
+        if not value.isascii() or not value.isprintable() or len(value) > 8192:
+            raise ValueError(f"header {name} value must be a single printable ASCII line of at most 8192 bytes")
+        parsed.append((name, value))
+    return tuple(parsed)
 
 
 def header_checks(content_type, required_header):
@@ -115,11 +161,13 @@ def reject_constant(_):
 
 
 def request_options(args):
+    header_envs = getattr(args, "header_env", None) or ()
     if args.port is None and (args.route or args.auth_env is not None or args.https or
-                              args.ca_file is not None or args.method != "GET" or args.json_env is not None):
-        raise ValueError("single-route checks, authorization, non-GET methods and HTTPS require --port")
-    if args.baseline_port is not None and (args.auth_env is not None or args.method == "POST"):
-        raise ValueError("authorization and POST require a single target")
+                              args.ca_file is not None or args.method != "GET" or
+                              args.json_env is not None or header_envs):
+        raise ValueError("single-route checks, authorization, custom headers, non-GET methods and HTTPS require --port")
+    if args.baseline_port is not None and (args.auth_env is not None or args.method == "POST" or header_envs):
+        raise ValueError("authorization, custom headers and POST require a single target")
     if (args.method == "POST") != (args.json_env is not None):
         raise ValueError("use --method POST and --json-env together")
     if args.method == "HEAD" and args.require_key is not None:
@@ -127,6 +175,7 @@ def request_options(args):
     if args.method == "HEAD" and args.json_pointer is not None:
         raise ValueError("--json-pointer cannot be used with --method HEAD")
     authorization = body = tls = None
+    headers = parse_header_envs(header_envs, has_body=args.method == "POST") if header_envs else ()
     if args.auth_env is not None:
         authorization = env_value(args.auth_env)
         if not authorization.isascii() or not authorization.isprintable() or len(authorization) > 8192:
@@ -151,6 +200,7 @@ def request_options(args):
         keep_alive=bool(getattr(args, "keep_alive", False)),
         tls=tls,
         authorization=authorization,
+        headers=headers,
         body=body,
         method=args.method,
     )

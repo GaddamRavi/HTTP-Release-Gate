@@ -23,6 +23,7 @@ class Capture(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.server.sent.append((self.command, self.path, self.headers.get("Authorization"),
                                  self.headers.get("Content-Type"), body))
+        self.server.headers.append({k.lower(): v for k, v in self.headers.items()})
         self.send_response(302 if self.path == "/redirect" else 200)
         if self.path == "/redirect":
             self.send_header("Location", "/other")
@@ -42,6 +43,7 @@ def fixture(tls=None):
         if tls:
             server.socket = tls.wrap_socket(server.socket, server_side=True)
         server.sent = []
+        server.headers = []
         worker = threading.Thread(target=server.serve_forever, args=(0.03,), daemon=True)
         worker.start()
         try:
@@ -179,3 +181,124 @@ class Requests(unittest.TestCase):
                     else:
                         self.assertEqual(result.returncode, 1)
                         self.assertEqual(server.sent, [])
+
+    def test_custom_header_env_single_and_multiple_work_only(self):
+        with fixture() as server, tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "report.html"
+            result = self.invoke(
+                server, "--work", "/work", "--samples", "1",
+                "--header-env", "X-API-Key=TEST_KEY",
+                TEST_KEY="synthetic-key-value",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(server.headers), 2)
+            self.assertNotIn("x-api-key", server.headers[0])
+            self.assertEqual(server.headers[1]["x-api-key"], "synthetic-key-value")
+            self.assertEqual(server.headers[1]["connection"], "close")
+            self.assertNotIn("synthetic-key-value", result.stdout + result.stderr)
+
+            server.sent.clear()
+            server.headers.clear()
+            result = self.invoke(
+                server, "--work", "/work", "--samples", "1",
+                "--method", "POST", "--json-env", "DATA",
+                "--auth-env", "TEST_AUTH",
+                "--header-env", "X-API-Key=TEST_KEY",
+                "--header-env", "X-Tenant=TEST_TENANT",
+                "--format", "text", "--html", str(report),
+                TEST_AUTH=TOKEN, DATA=BODY,
+                TEST_KEY="synthetic-key-value", TEST_TENANT="synthetic-tenant-value",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(server.headers), 2)
+            self.assertNotIn("x-api-key", server.headers[0])
+            self.assertNotIn("x-tenant", server.headers[0])
+            self.assertNotIn("authorization", server.headers[0])
+            self.assertEqual(server.headers[1]["x-api-key"], "synthetic-key-value")
+            self.assertEqual(server.headers[1]["x-tenant"], "synthetic-tenant-value")
+            self.assertEqual(server.headers[1]["authorization"], TOKEN)
+            self.assertEqual(server.headers[1]["content-type"], "application/json")
+            self.assertEqual(server.headers[1]["connection"], "close")
+            combined = result.stdout + result.stderr + report.read_text(encoding="utf-8")
+            for secret in ("synthetic-key-value", "synthetic-tenant-value"):
+                self.assertNotIn(secret, combined)
+
+    def test_custom_header_env_never_follows_redirects(self):
+        with fixture() as server:
+            result = self.invoke(
+                server, "--work", "/redirect", "--samples", "1",
+                "--header-env", "X-API-Key=TEST_KEY",
+                TEST_KEY="synthetic-key-value",
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stdout)["outcomes"], {"http_302": 1})
+            self.assertEqual([r[1] for r in server.sent], ["/ready", "/redirect"])
+            self.assertNotIn("x-api-key", server.headers[0])
+            self.assertEqual(server.headers[1]["x-api-key"], "synthetic-key-value")
+            self.assertNotIn("synthetic-key-value", result.stdout + result.stderr)
+
+    def test_custom_header_env_rejects_invalid_and_reserved_inputs(self):
+        with fixture() as server:
+            invalid_specs = [
+                "X-API-Key",
+                "=TEST_KEY",
+                "Bad Header=TEST_KEY",
+                "X-Test:=TEST_KEY",
+                "X-API-Key=1BAD_VAR",
+                "X-API-Key=MISSING_VAR",
+                "X-API-Key=EMPTY_VAR",
+                "X-API-Key=SPACE_VAR",
+                "X-API-Key=CRLF_VAR",
+                "X-API-Key=DEL_VAR",
+                "X-API-Key=LONG_VAR",
+            ]
+            for spec in invalid_specs:
+                with self.subTest(spec=spec):
+                    result = self.invoke(
+                        server, "--route", "/work", "--header-env", spec,
+                        TEST_KEY="ok", EMPTY_VAR="", SPACE_VAR="   ",
+                        CRLF_VAR="bad\r\nX-Injected: 1", DEL_VAR="bad\x7fvalue",
+                        LONG_VAR="a" * 8193,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertNotIn("bad\r\n", result.stdout + result.stderr)
+                    self.assertNotIn("X-Injected", result.stdout + result.stderr)
+
+            for reserved in ("Authorization", "Proxy-Authorization", "Cookie", "Host",
+                             "Forwarded", "X-Forwarded-For", "X-Forwarded-Host",
+                             "X-Forwarded-Proto", "X-Real-IP", "Via",
+                             "Content-Length", "Transfer-Encoding", "Connection",
+                             "Keep-Alive", "TE", "Trailer", "Upgrade", "Expect"):
+                with self.subTest(reserved=reserved):
+                    result = self.invoke(
+                        server, "--route", "/work",
+                        "--header-env", f"{reserved}=TEST_KEY",
+                        TEST_KEY="synthetic-secret",
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertNotIn("synthetic-secret", result.stdout + result.stderr)
+
+            for extra in (
+                ("--route", "/work", "--header-env", "X-API-Key=TEST_KEY", "--header-env", "x-api-key=TEST_KEY"),
+                ("--route", "/work", "--method", "POST", "--json-env", "DATA", "--header-env", "Content-Type=TEST_KEY"),
+                ("--route", "/work", "--baseline-port", "1", "--header-env", "X-API-Key=TEST_KEY"),
+            ):
+                with self.subTest(extra=extra):
+                    result = self.invoke(server, *extra, TEST_KEY="synthetic-secret", DATA=BODY)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertNotIn("synthetic-secret", result.stdout + result.stderr)
+
+            demo_result = subprocess.run(
+                [sys.executable, "-m", "http_release_gate", "--demo", "healthy",
+                 "--header-env", "X-API-Key=TEST_KEY"],
+                cwd=ROOT, env={**os.environ, "TEST_KEY": "synthetic-secret"},
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(demo_result.returncode, 2)
+            self.assertNotIn("synthetic-secret", demo_result.stdout + demo_result.stderr)
+            self.assertEqual(server.sent, [])
+
+    def test_request_repr_hides_custom_header_values(self):
+        from http_release_gate.request import Request
+        req = Request(headers=(("X-API-Key", "synthetic-secret-repr"),))
+        self.assertNotIn("synthetic-secret-repr", repr(req))

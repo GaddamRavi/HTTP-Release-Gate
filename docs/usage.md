@@ -125,6 +125,17 @@ Set a CI secret to the complete Authorization header value, including its scheme
 
 The certificate must cover IP address 127.0.0.1. Use a trusted CA file on the runner or omit `ca-file` for system trust. Verification errors block the check. The gate never follows redirects. Readiness is always a GET without credentials. Use `route` if only the protected endpoint is available.
 
+To send additional custom headers on work requests only, repeat `--header-env NAME=VARIABLE`:
+
+```sh
+export API_KEY='synthetic-key'
+export TENANT_ID='tenant-a'
+http-release-gate --port 8001 --route /api/products \
+  --header-env X-API-Key=API_KEY --header-env X-Tenant=TENANT_ID
+```
+
+Custom headers reject invalid names, empty or control-character values, duplicates, and reserved auth, routing, or framing headers. Values are never printed or forwarded to readiness probes, redirects, or a baseline.
+
 ### JSON POST
 
 Only use a repeatable, side-effect-free endpoint such as a price preview. Set `HTTP_RELEASE_GATE_JSON` in the Action step environment and `method: POST` under `with`. The CLI lets you choose a variable name. The request has content type `application/json` and a 64 KiB body limit. POST sends one request unless you explicitly raise `samples`. One sample cannot estimate a latency distribution. Both POST and authorization are disabled for baseline comparisons and built-in scenarios.

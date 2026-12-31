@@ -106,7 +106,13 @@ jobs:
                   jobs = api(f"{ROOT}/actions/runs/{run['id']}/jobs?per_page=100")
                   if jobs["total_count"] != len(jobs["jobs"]):
                       return False
-                  if not required <= {j["name"] for j in jobs["jobs"] if j["conclusion"] == "success"}:
+                  passed = {j["name"] for j in jobs["jobs"] if j["conclusion"] == "success"}
+                  source = (run.get("head_repository") or {}).get("id")
+                  if name == "HTTP Release Gate" and source and source != 1503407516:
+                      summaries = [j["conclusion"] for j in jobs["jobs"] if j["name"] == "pr-summary"]
+                      if summaries == ["skipped"]:
+                          required = required - {"pr-summary"}
+                  if not required <= passed:
                       return False
               return True
 

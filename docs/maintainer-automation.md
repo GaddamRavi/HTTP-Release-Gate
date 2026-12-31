@@ -1,6 +1,6 @@
 # Maintainer automation
 
-On main, open **Actions → Maintainer digest → Run workflow** or inspect the daily run around 01:57 IST. Scheduled starts can be delayed. Read the job summary and warnings. This report is public. It uses a read-only repository token and publishes no comment text. The queue job checks out only the trusted triage script from the main run revision.
+On main, open **Actions → Maintainer digest → Run workflow** or inspect the daily run around 22:07 IST. Scheduled starts can be delayed. Read the job summary and warnings. This report is public. It uses a read-only repository token and publishes no comment text. The queue job checks out only the trusted triage script from the main run revision.
 
 * Inspect open PRs for conflicts, draft status and review decisions. UNKNOWN needs another check. Continue to inspect required CI, reviews and the current diff before merging.
 * The last ordinary comment from someone other than the owner or Actions bot is a possible reply. Read the full conversation including inline reviews. Seven days without an update is a reminder for the maintainer to check in.
@@ -41,7 +41,7 @@ The **Contributor help** workflow answers the seven commands in CONTRIBUTING.md 
 
 ## Automatic merges
 
-At 01:57 IST daily, a separate scheduled workflow checks open PRs oldest first.
+At 22:07 IST daily, a separate scheduled workflow checks open PRs oldest first.
 It merges up to 20 eligible PRs sequentially per run. The workflow snapshots
 candidate heads before merging, then checks live reviews, CI and merge status
 for each PR. It skips changed heads and paths touched earlier in the batch,
@@ -60,3 +60,7 @@ Large or incomplete responses are held for review. The job reads metadata only
 and sends the checked head SHA to the merge API. Branch protections still apply.
 A merge using GITHUB_TOKEN may not trigger downstream push workflows.
 No issues are created by this job. The maintainer digest remains read-only.
+
+## Retry schedule
+
+Digest and merge jobs start at 22:07 IST with fallback checks at 23:37 and 01:07 IST. The cycle starts at 22:00 IST and spans midnight. Each workflow skips completed work independently. Missing or failed runs can recover. Merge retries conservatively count earlier merge commits on main against the daily limit. GitHub scheduling delays can push completion past 02:00 IST.

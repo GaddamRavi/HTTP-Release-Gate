@@ -21,13 +21,14 @@ jobs:
         run: python3 -m pip install --no-input http-release-gate==1.2.0 # The first one with --markdown.
       - name: Review the change
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           PROPOSED: ${{ github.event.pull_request.head.sha }}
         run: |
           set -eu
+          # On pull_request the checkout is the merge: HEAD^1 is the base and HEAD is what the merge leaves.
+          test "$(git rev-parse HEAD^2)" = "$PROPOSED" || exit 2
           # Both policies are read out of Git as data. Nothing of the pull request is executed.
-          git show "$BASE:gate.yml" > "$RUNNER_TEMP/base.yml" || exit 2
-          git show "$PROPOSED:gate.yml" > "$RUNNER_TEMP/proposed.yml" || exit 2
+          git show "HEAD^1:gate.yml" > "$RUNNER_TEMP/base.yml" || exit 2
+          git show "HEAD:gate.yml" > "$RUNNER_TEMP/proposed.yml" || exit 2
           status=0
           http-release-gate review gate "$RUNNER_TEMP/base.yml" "$RUNNER_TEMP/proposed.yml" --markdown > "$RUNNER_TEMP/summary.md" || status=$?
           if [ "$status" -gt 1 ]; then

@@ -233,7 +233,7 @@ The history lists each release with the [manifest](#tie-the-evidence-to-its-run)
 - **`--format json-v1`** prints a versioned report with a [JSON Schema](policy-history-v1.schema.json) of its own. `--json` is not available in this mode.
 - **Trust:** take the history from a trusted revision, never from the pull request: whoever chooses the runs chooses the result, and whoever can replace the history and the files can make the hashes match. The hashes detect a mix-up, such as two runs in each other's place. They authenticate nothing.
 
-[This example workflow](../examples/github-policy-history.yml) replays a change of `policy/k6.json` in a pull request. It takes the base policy and the history from the base commit and the evidence from an artifact of a trusted run. It needs the proposed v1.2.0 release too. Raw evidence can contain URLs and tags, and anyone who can read a repository can download its artifacts, so remove the tags first or keep the files in a private place.
+[This example workflow](../examples/github-policy-history.yml) replays a change of `policy/k6.json` in a pull request. It compares the policy of the base with the one that the merge leaves, and takes the history from the base and the evidence from an artifact of a trusted run. It needs the proposed v1.2.0 release too. Raw evidence can contain URLs and tags, and anyone who can read a repository can download its artifacts, so remove the tags first or keep the files in a private place.
 
 ## Find limits that your runs do not test
 
@@ -406,7 +406,7 @@ Endpoints that the inventory does not have: 1 without a name.
 - **Exit codes:** 0 when everything is covered, 1 when something is not, 2 for an invalid inventory or policy. An `id` or a requirement that is listed twice is invalid. An inventory has at most 100 endpoints with 20 requirements each and 64 KiB.
 - `--markdown` prints a summary for a job page, and `--format json-v1` a report with a [JSON Schema](policy-coverage-v1.schema.json).
 
-[This example workflow](../examples/github-policy-coverage.yml) checks a pull request that changes `gate.yml`. The inventory comes from the base commit. It needs the proposed v1.2.0 release too.
+[This example workflow](../examples/github-policy-coverage.yml) checks the `gate.yml` that merging a pull request leaves. The inventory comes from the base. It needs the proposed v1.2.0 release too.
 
 ## Compare the policies of several environments
 
@@ -591,7 +591,7 @@ http-release-gate review k6 "$d/main.json" "$d/pr.json" --count 20 --evidence "$
 - The exit codes are the same. After exit 2 nothing is printed to standard output.
 - The summary holds measurements, limits, the names of response checks, the name of a manifest's check and the `name` of an endpoint, each name in a code span. It never holds a route, a header, a key, a tag or a path.
 
-[This example workflow](../examples/github-policy-review.yml) targets the proposed v1.2.0 release (`--markdown` is unreleased on main; wait for that version to be published or use a trusted source build). It reviews a change of `gate.yml` in a pull request, with read access to the repository only. It takes the base policy from the base commit and both files as data. A finding ends with exit 1, so the check is red until a reviewer has looked at it: do not make it a required one if an intentional relaxation may merge. On `pull_request`, GitHub takes the workflow file from the pull request too, so have changes of `.github/workflows` approved with [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
+[This example workflow](../examples/github-policy-review.yml) targets the proposed v1.2.0 release (`--markdown` is unreleased on main; wait for that version to be published or use a trusted source build). It reviews a change of `gate.yml` in a pull request, with read access to the repository only. It compares the policy of the base with the one that the merge leaves, so a limit that the base tightened since is no finding, and reads both files as data. A finding ends with exit 1, so the check is red until a reviewer has looked at it: do not make it a required one if an intentional relaxation may merge. On `pull_request`, GitHub takes the workflow file from the pull request too, so have changes of `.github/workflows` approved with [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
 
 ## Decide on single findings in a pull request
 

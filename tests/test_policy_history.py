@@ -264,8 +264,8 @@ class PolicyHistoryTests(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "the job runs on Linux")
 class HistoryWorkflowTests(unittest.TestCase):
-    def job(self, base, proposed):
-        """Exit code and job summary for two commits with these files in policy/."""
+    def job(self, base, proposed, later=()):
+        """Exit code and job summary for two commits with these files in policy/. The base got those of `later` after the branch."""
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             repo, command, summary = work / "repo", work / "http-release-gate", work / "job.md"
@@ -289,13 +289,20 @@ class HistoryWorkflowTests(unittest.TestCase):
                 )
                 return run.stdout.strip()
 
-            git("init", "-q")
-            for name, files in (("BASE", base), ("PROPOSED", proposed)):
-                for file, source in files.items():
+            def commit(files, message):
+                for file, source in dict(files).items():
                     shutil.copy(source, repo / "policy" / file)
                 git("add", "-A")
-                git("commit", "-q", "--allow-empty", "-m", "policy")
-                env[name] = git("rev-parse", "HEAD")
+                git("commit", "-q", "--allow-empty", "-m", message)
+
+            git("init", "-q", "-b", "main")
+            commit(base, "base")
+            git("checkout", "-q", "-b", "proposed")
+            commit(proposed, "proposed")
+            env["PROPOSED"] = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            commit(later, "later")
+            git("merge", "-q", "--no-ff", "-m", "merge", "proposed")
             script = WORKFLOW["jobs"]["policy-history"]["steps"][-1]["run"]
             run = subprocess.run(["bash", "-e", "-c", script], check=False, cwd=repo, env=env, capture_output=True)
             return run.returncode, summary.read_text(encoding="utf-8") if summary.exists() else ""
@@ -321,6 +328,13 @@ class HistoryWorkflowTests(unittest.TestCase):
                 self.assertEqual(status, code)
                 self.assertIn(text, summary)
         self.assertEqual(self.job({"k6.json": MAIN}, {"k6.json": PR, "history.json": history}), (2, ""))
+        # The base got the stricter limits after the pull request branched off.
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as spaced:
+            spaced.write(PR.read_text(encoding="utf-8") + "\n")
+            spaced.flush()
+            loose = {"k6.json": PR, "history.json": history}
+            status, summary = self.job(loose, {"k6.json": Path(spaced.name)}, {"k6.json": MAIN})
+        self.assertEqual(status, 0, summary)
 
     def test_the_workflow_can_only_read(self):
         self.assertEqual(WORKFLOW["permissions"], {"contents": "read", "actions": "read"})

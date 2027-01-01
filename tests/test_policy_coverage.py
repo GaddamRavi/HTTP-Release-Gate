@@ -200,8 +200,8 @@ class PolicyCoverageTests(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "the job runs on Linux")
 class CoverageWorkflowTests(unittest.TestCase):
-    def job(self, base, proposed):
-        """Exit code and job summary for two commits with these files."""
+    def job(self, base, proposed, later=()):
+        """Exit code and job summary for two commits with these files. The base got those of `later` after the branch."""
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             repo, command, summary = work / "repo", work / "http-release-gate", work / "job.md"
@@ -224,13 +224,20 @@ class CoverageWorkflowTests(unittest.TestCase):
                 )
                 return run.stdout.strip()
 
-            git("init", "-q")
-            for name, files in (("BASE", base), ("PROPOSED", proposed)):
-                for file, text in files.items():
+            def commit(files, message):
+                for file, text in dict(files).items():
                     (repo / file).write_text(text, encoding="utf-8")
                 git("add", "-A")
-                git("commit", "-q", "--allow-empty", "-m", "policy")
-                env[name] = git("rev-parse", "HEAD")
+                git("commit", "-q", "--allow-empty", "-m", message)
+
+            git("init", "-q", "-b", "main")
+            commit(base, "base")
+            git("checkout", "-q", "-b", "proposed")
+            commit(proposed, "proposed")
+            env["PROPOSED"] = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            commit(later, "later")
+            git("merge", "-q", "--no-ff", "-m", "merge", "proposed")
             script = WORKFLOW["jobs"]["policy-coverage"]["steps"][-1]["run"]
             run = subprocess.run(["bash", "-e", "-c", script], check=False, cwd=repo, env=env, capture_output=True)
             return run.returncode, summary.read_text(encoding="utf-8") if summary.exists() else ""
@@ -253,6 +260,13 @@ class CoverageWorkflowTests(unittest.TestCase):
                 self.assertIn(text, summary)
                 self.assertNotIn("HIDDEN", summary)
         self.assertEqual(self.job({"gate.yml": full}, {"inventory.yml": inventory}), (2, ""))
+        # The base got one more endpoint after the pull request branched off.
+        later = {
+            "inventory.yml": inventory + "  - {id: b, requires: [max-p95-ms]}\n",
+            "gate.yml": full + "  - {name: b, route: /b, max-p95-ms: 5}\n",
+        }
+        status, summary = self.job(base, {"gate.yml": full.replace("port: 1", "port: 2")}, later)
+        self.assertEqual(status, 0, summary)
 
     def test_the_workflow_can_only_read(self):
         self.assertEqual(WORKFLOW["permissions"], {"contents": "read"})

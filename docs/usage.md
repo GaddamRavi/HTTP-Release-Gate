@@ -536,6 +536,10 @@ Review `shape.json` before committing it, because field names themselves (such a
 
 The socket timeout is 1–60000 milliseconds per blocking operation, including readiness, with a default of 2000. A timeout counts as a transport error. Set a separate CI job deadline. JUnit writes one test case per check and refuses to overwrite a file. Archive the XML even on failure.
 
+### Check distinct JUnit endpoint identities
+
+If a downstream consumer keys testcases by class and name, use distinct explicit endpoint names. The [local JUnit identity comparison](../examples/junit-identity-check/README.md) demonstrates how a duplicate identity can coexist with a correctly blocked gate, and why a clean report-identity check does not override the gate exit code.
+
 ### GitHub Actions with YAML
 
 ```yaml

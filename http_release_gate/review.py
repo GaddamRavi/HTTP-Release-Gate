@@ -1065,14 +1065,23 @@ def compare_environments(p, args):
 
 def hold_to_guardrails(p, args):
     """A trusted file of minimum requirements and a native policy. Nothing is measured, so no option for evidence applies."""
+    from http_release_gate.guardrail_exceptions import InvalidException, moment
     from http_release_gate.guardrails import compare, markdown_guardrails, show_guardrails
 
+    if args.as_of is not None and args.exceptions is None:
+        p.error("--as-of needs --exceptions")
+    try:
+        as_of = None if args.as_of is None else moment(args.as_of)
+    except ValueError:
+        p.error("--as-of needs a UTC time such as 2027-02-01T00:00:00Z")
     try:
         require(len(args.policies) == 2 and not args.group and not args.json)
         require({args.count, args.evidence, args.manifest, args.check} == {None})
-        result = compare(*args.policies)
+        result = compare(*args.policies, args.exceptions, as_of)
     except ImportError:
         p.error("guardrails mode needs the HTTP Release Gate package with YAML support")
+    except InvalidException as error:
+        p.error(f"{error}; nothing was compared (see docs/policy-review.md)")
     except INVALID:
         p.error(
             "invalid guardrail file or policy; nothing was compared. Supply the trusted guardrails first and then the "
@@ -1084,7 +1093,7 @@ def hold_to_guardrails(p, args):
         print(markdown_guardrails(result))
     else:
         show_guardrails(result)
-    return {"COMPLIANT": 0, "VIOLATION": 1, "NOT_COMPARABLE": 2}[result["review"]]
+    return {"COMPLIANT": 0, "EXCEPTED": 0, "VIOLATION": 1, "NOT_COMPARABLE": 2}[result["review"]]
 
 
 def replay_history(p, args):
@@ -1123,11 +1132,15 @@ def main(argv=None):
     manifest_options(p)
     producer_options(p)
     p.add_argument("--differences", type=Path, help="YAML list of the intended differences between the environments")
+    p.add_argument("--exceptions", type=Path, help="YAML list of time-limited exceptions to the guardrails")
+    p.add_argument("--as-of", metavar="TIME", help="UTC time in place of the clock, for tests: 2027-02-01T00:00:00Z")
     output = p.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true")
     output.add_argument("--markdown", action="store_true", help="Print a summary for a CI job page")
     output.add_argument("--format", choices=["json-v1"], help="Print the versioned JSON report")
     args = p.parse_args(argv)
+    if args.mode != "guardrails" and (args.exceptions is not None or args.as_of is not None):
+        p.error("--exceptions and --as-of belong to the mode guardrails")
     if args.mode == "environments":
         return compare_environments(p, args)
     if args.differences is not None:

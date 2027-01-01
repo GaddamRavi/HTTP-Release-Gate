@@ -43,7 +43,7 @@ Omit `--evidence` for synthetic examples alone. With `--json`, the optional `obs
 | `review mutations` weakens [one limit at a time](#find-limits-that-your-runs-do-not-test) | A recorded run notices each | At least one goes unnoticed | Invalid input, or a run that cannot be read |
 | `review coverage` compares a native policy with [an inventory](#compare-a-policy-with-an-inventory) | Every requirement is configured | At least one is not | Invalid input |
 | `review environments` compares the native policies of [several environments](#compare-the-policies-of-several-environments) | No open difference | At least one that is not documented | Invalid input |
-| `review guardrails` holds a native policy to [trusted minimum requirements](#hold-a-policy-to-trusted-guardrails) | Every requirement is met | At least one is not | Invalid input, or a requirement that cannot be compared |
+| `review guardrails` holds a native policy to [trusted minimum requirements](#hold-a-policy-to-trusted-guardrails) | Every requirement is met, or an [exception](#exceptions-for-a-limited-time) covers what is not | At least one is not | Invalid input, or a requirement that cannot be compared |
 | `evaluate` applies one policy to saved evidence | PASS | BLOCK | Invalid input or report error |
 | `audit` [records a saved review](#keep-a-record-of-a-review) and its files | The record was made | Never | Invalid input, or a report of other files |
 
@@ -550,6 +550,80 @@ Endpoints of the policy without a guardrail: 1. Nothing was checked there.
 
 **Exit codes:** 0 when every requirement is met, 1 when one is not, 2 when one cannot be compared or a file is invalid, also beside a violation. `--markdown` prints a summary for a job page with the checks that are not met, and `--format json-v1` a report with a [JSON Schema](policy-guardrails-v1.schema.json). Exit 0 is about the policy alone. It is no measurement and approves no deployment.
 
+### Exceptions for a limited time
+
+A team may have to break a requirement for a while. A second trusted file says which one, how far and until when:
+
+```yaml
+version: 1
+exceptions:
+  - id: EX-12
+    route: /checkout
+    check: error-budget
+    allow: 5
+    reason: The new payment provider fails more often, see TICKET-12
+    owner: payments-team
+    expires: 2027-02-01T00:00:00Z
+  - id: EX-13
+    route: /checkout
+    check: max-p99-ms
+    allow: 600
+    reason: The new payment provider is slower, see TICKET-12
+    owner: payments-team
+    expires: 2027-02-01T00:00:00Z
+```
+
+```sh
+http-release-gate review guardrails $d/guardrails.yml $d/gate.yml --exceptions $d/exceptions.yml --as-of 2027-01-15T00:00:00Z
+```
+
+```text
+VIOLATION | 9 checks at 2 endpoints: 7 ok, 1 missing, 1 looser, 0 different, 0 not comparable | 1 covered by an exception
+
+guardrail 1, endpoint 2 of the policy
+  check          result                    required  configured
+  endpoint       ok                        present   present
+  expect-status  ok                        200       200
+  error-budget   looser, excepted (EX-12)  1%        5%
+  max-p95-ms     ok                        250       200
+  max-p99-ms     missing                   400       absent
+  -> error-budget: Allow at most 1% of failures, with `max-error-pct` or `min-pct`.
+  -> max-p99-ms: Set `max-p99-ms` to at most 400.
+
+...
+
+Exceptions at 2027-01-15T00:00:00Z, as asked for
+  exception  state       guardrail  check         owner          expires
+  EX-12      active      1          error-budget  payments-team  2027-02-01T00:00:00Z
+  EX-13      mismatched  1          max-p99-ms    payments-team  2027-02-01T00:00:00Z
+```
+
+`EX-13` permits a limit of 600 ms, but the policy has no p99 limit at all, so it covers nothing. From the first second of February on, neither does `EX-12`.
+
+| Field | Value |
+| --- | --- |
+| `id`, `owner` | 1 to 64 letters, digits, `.`, `_` or `-`. Each `id` once. Both are printed. |
+| `route` | exactly as in the guardrail file |
+| `check` | one check, by its name in the report: `error-budget` for `max-error-pct` and `min-pct`, or `endpoint` for a missing endpoint |
+| `allow` | the loosest value that is covered, written as in `gate.yml`, with `error-budget` as the percentage that may fail. `null` covers a check that is gone, and any limit; `endpoint` takes only `null`, `error-budget` and `expect-status` never do. |
+| `reason` | up to 200 characters, never printed |
+| `expires` | a UTC time to the second, such as `2027-02-01T00:00:00Z`. From that second on it covers nothing. |
+
+| State | Meaning |
+| --- | --- |
+| `active` | It covers a violation. |
+| `expired` | Its time is over, whether it is still needed or not. |
+| `mismatched` | No guardrail asks for this check at this route, the policy goes further than `allow`, or the two cannot be compared. |
+| `unused` | The policy meets the requirement without it. Remove it. |
+
+- **Exit codes:** 0 with the verdict `EXCEPTED` when active exceptions cover every violation, so a job passes until the expiry and fails from then on. Everything else is as above, and an exception never covers what cannot be compared. An invalid entry exits 2, and the message has its position in the file. `COMPLIANT` still means that every requirement is met.
+- **Nothing is hidden:** a covered check keeps its result and its advice, with the ID beside it.
+- **Scope:** one entry is about one check at one route. There is no wildcard, and a second entry for the same check is invalid. The file has up to 100 entries.
+- **Time** is the clock of the machine that runs the check. `--as-of` is for tests and for a look ahead: never take it from a pull request. The report says which of the two it was.
+- **Trust:** keep the file beside `guardrails.yml`, with the same owners. The [example workflow](../examples/github-policy-guardrails.yml) reads `exceptions.yml` from the default branch when it is there. An exception and its `owner` are what the file says, and no proof that somebody approved it.
+
+An exception also ends when nobody opens a pull request. [This daily workflow](../examples/github-guardrail-exceptions.yml) checks the policy on the default branch and fails on the day that one of them no longer covers it.
+
 ### Where the guardrails come from
 
 A guardrail file from the pull request is worth nothing: whoever loosens `gate.yml` can loosen both in one commit. The same goes for the workflow, which a run on `pull_request` takes from the pull request.
@@ -635,7 +709,7 @@ The [proposal](proposals/finding-approvals-172.md) has the trust boundary and ea
 
 ## Planned policy intelligence features (not implemented)
 
-Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161) for guardrails and [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
+Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work on [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) will be a separate bounded capability. It does not automate release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
 
 ## Read the result in another tool
 

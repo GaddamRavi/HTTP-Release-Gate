@@ -1,0 +1,32 @@
+name: Check the guardrails every day
+# An exception ends without a commit. This holds gate.yml of the default branch to guardrails.yml and exceptions.yml beside
+# it once a day, and fails from the day on that an exception no longer covers it. No traffic, no secrets.
+on:
+  schedule: # Runs on the default branch only.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guardrail-exceptions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install a fixed release
+        run: python3 -m pip install --no-input http-release-gate==1.2.0 # The first one with `review guardrails`.
+      - name: Check the policy
+        run: |
+          set -eu
+          status=0
+          http-release-gate review guardrails guardrails.yml gate.yml --exceptions exceptions.yml --markdown > "$RUNNER_TEMP/summary.md" || status=$?
+          if [ ! -s "$RUNNER_TEMP/summary.md" ]; then
+            echo "### Policy guardrails: not possible. A file is missing or invalid." > "$RUNNER_TEMP/summary.md"
+          fi
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status" # 1 is a violation that no exception covers, 2 anything that could not be compared.

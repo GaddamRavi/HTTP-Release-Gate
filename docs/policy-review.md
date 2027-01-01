@@ -682,7 +682,7 @@ An approval of the whole pull request does not say that the reviewer saw the p99
 
 3. Have changes of both files approved with [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners). Whoever can change them can change who decides.
 
-The first line of a comment is the command. Lines after it are for people and are not read:
+The first line of a comment is the command. Lines after it are for people, and no result repeats them. Only the [record](#keep-a-record-of-the-decisions) keeps one of them, a reason:
 
 | Command | Effect |
 | --- | --- |
@@ -702,10 +702,51 @@ Each command gets a new comment with the state of all findings, for the commit t
 What it does not do:
 
 - It is no required check and approves no deployment. A pull request with a pending finding can be merged.
-- It stores nothing. A deleted `reject` leaves no trace, and an approval that it had overruled counts again.
+- A deleted `reject` blocks no longer, but it does not bring back an approval that it had overruled: see [the record](#keep-a-record-of-the-decisions).
 - It reads comments of the conversation only, not reviews or comments on lines of the diff.
 
 The [proposal](proposals/finding-approvals-172.md) has the trust boundary and each rule.
+
+### Keep a record of the decisions
+
+The comments say what counts now. Who rejected a limit last week, and what became of it, is in the artifact `policy-decisions-NUMBER` of the last run for a pull request. Each run reads it, adds what is new and changes no entry. The summary of the run shows it as a table, and so does this command for a saved file, here [an example](../examples/policy-review/decisions-v1.json) with made-up users:
+
+```sh
+python3 -m tools.decision_record examples/policy-review/decisions-v1.json
+```
+
+| Time | User | Decision | Rule | Comment | Now | Reason, not verified |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-30T10:00:00Z | 11 | approve | error-budget of endpoint 1 at aaaaaaaaaaaa | 101 | invalidated by a new commit or policy | `TICKET-12, traffic doubled` |
+| 2026-12-30T10:01:00Z | 12 | reject | max-p99-ms of endpoint 1 at aaaaaaaaaaaa | 102 | ended by a later command | `no limit at all` |
+| 2026-12-30T10:02:00Z | 12 | revoke | max-p99-ms of endpoint 1 at aaaaaaaaaaaa | 103 | invalidated by a new commit or policy | - |
+| 2026-12-30T10:03:00Z | 11 | approve | error-budget of endpoint 1 at cccccccccccc | 104 | needs a fresh decision | - |
+| 2026-12-30T10:04:00Z | 12 | reject | error-budget of endpoint 1 at cccccccccccc | 105 | deleted | - |
+
+User 12 rejected the removed p99 limit and took that back. A new commit then ended what was decided before it. The rejection in comment 105 was deleted later, so the approval before it counts no longer. The file has four kinds of entries, each with the ID of the workflow run that saw it first, and a [JSON Schema](policy-decisions-v1.schema.json):
+
+| Entry | What it has |
+| --- | --- |
+| `START` | Whether the history before is known to be `EMPTY` or an earlier record is `MISSING` |
+| `FINDINGS` | The findings with their IDs, the head commit, and the SHA-256 of the base policy and of the review report |
+| `COMMAND` | One command: comment ID, numeric user ID, action, finding ID and GitHub's times |
+| `VALIDITY` | What that command is worth from here on: it counts, or it was ended, invalidated, edited or deleted, needs a fresh decision, or its author may no longer decide |
+
+- **A removed rejection approves nothing.** When a `reject` is deleted or edited away, its entry stays and a new one says what happened. Every approval from before then needs a fresh decision, and the finding is `PENDING` until a reviewer approves it in a new comment. The same holds for the reviewer's own approval when a `revoke` is removed. An approval written between the removal and the next run does not count either.
+- **A gap is no empty history.** Without an artifact, the job looks at the pull request: a result that an earlier run published, or a comment of a bot, a reviewer or a deleted account that somebody else deleted, means that an earlier record is missing. The result and the record then say so, and approvals from before need a fresh decision. Otherwise the record starts as `EMPTY`. GitHub does not show a comment that its own author deleted, so a command that was taken back before the first record leaves no trace.
+- **Order and repetition:** comments are read in the order of their IDs. An event that arrives twice, late or in another order adds no second entry.
+- **Observed and supplied:** IDs, times and edits come from GitHub's API in every run. Only `supplied` is the reviewer's own text: the line `Reason: TICKET-12` directly below the command. It is kept up to 200 letters, digits, spaces and `.,:;()/#'-_`, without a word of more than 24 characters. Otherwise only `omitted` says that there was one. This cannot recognize every secret, so write none.
+- **Who is in it:** reviewers with a command, by their numeric ID. Comments of anybody else are not recorded, and no login, route or endpoint name is.
+- **No state and no record** (exit 2) when the last record belongs to another repository or pull request, a finding ID does not match its digests, GitHub names another author or time for a recorded comment, or the record is over 8 MiB. To start again, delete the artifact.
+- **Beside an [audit record](#keep-a-record-of-a-review):** to check what was decided on, save both policies as `base.yml` and `proposed.yml`, the second as the merge leaves it, and run `review gate base.yml proposed.yml --format json-v1`. The same release gives the same `report_sha256`, which `audit` names too.
+
+What the record cannot do:
+
+- **It is not tamper-proof.** Artifacts cannot be edited, but everybody with write access can delete them. The next run then starts a new record from the comments that are left, and calls the earlier one missing unless every trace of it is gone too. The workflow continues only a record that a run of this same file on a comment has made, since a pull request can add a workflow that uploads one with the same name.
+- **It ends with the artifact.** GitHub keeps artifacts for 90 days unless the repository sets another time. Every command on the pull request makes a new one with the whole history. Save the last one elsewhere to keep it longer.
+- **It is not private.** Everybody who can read the repository can download it.
+- **It sees what a run sees.** A push starts no run, so an invalidation is recorded at the next command, and a comment that was written and deleted between two runs is missing.
+- It holds decisions on findings only. It infers none from a green check, and says nothing about a release test or a deployment.
 
 ## Planned policy intelligence features (not implemented)
 

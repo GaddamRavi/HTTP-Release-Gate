@@ -50,8 +50,18 @@ def unique(comments):
     return [found[key] for key in sorted(found)]
 
 
-def decide(repository_id, pull_request, commits, base_policy, report, reviewers, comments):
-    """The state of every finding. Raises ValueError, KeyError or TypeError when the facts are not complete.
+def finding_id(binding, position):
+    text = json.dumps(binding | {"finding": position}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+def decide(**facts):
+    """The state of every finding, as `judge` works it out."""
+    return judge(**facts)[0]
+
+
+def judge(repository_id, pull_request, commits, base_policy, report, reviewers, comments, outdated=()):
+    """The state of every finding, what the IDs are bound to, and what each command is worth. Raises ValueError, KeyError or TypeError when the facts are not complete.
 
     pull_request  {"number", "head_sha", "author_id"}
     commits       every commit of the pull request: {"sha", "author_id", "committer_id"}, None for no account
@@ -59,6 +69,10 @@ def decide(repository_id, pull_request, commits, base_policy, report, reviewers,
     report        bytes of the versioned report on that policy and the one that a merge of the head commit leaves
     reviewers     numeric user IDs, from the default branch
     comments      every comment: {"id", "author_id", "author_type", "last_edited_at", "body"}
+    outdated      IDs of comments whose approval needs a fresh decision, from the record of decision_record.py
+
+    A command is {"comment_id", "actor_id", "action", "finding_id", "validity", "ended_by"}: the last one of a reviewer on
+    a finding COUNTS and has ENDED the one before.
     """
     require(len(base_policy) <= MAX_POLICY, f"the base policy has more than {MAX_POLICY} bytes")
     require(len(report) <= MAX_REPORT, f"the report has more than {MAX_REPORT} bytes")
@@ -76,10 +90,9 @@ def decide(repository_id, pull_request, commits, base_policy, report, reviewers,
         "base_policy_sha256": hashlib.sha256(base_policy).hexdigest(),
         "report_sha256": hashlib.sha256(report).hexdigest(),
     }
-    findings, votes = [], {}
+    findings, votes, commands, last = [], {}, {}, {}
     for position, rule in enumerate(rules(json.loads(report)), 1):
-        text = json.dumps(binding | {"finding": position}, sort_keys=True, separators=(",", ":"))
-        identity = hashlib.sha256(text.encode()).hexdigest()[:32]
+        identity = finding_id(binding, position)
         findings.append({"finding": position, "id": identity} | rule)
         votes[identity] = {}
 
@@ -94,18 +107,33 @@ def decide(repository_id, pull_request, commits, base_policy, report, reviewers,
         if action is None:
             continue
         user, edited = comment["author_id"], comment["last_edited_at"] is not None
+        command = {"comment_id": comment["id"], "actor_id": user, "action": action, "finding_id": identity}
+        commands[comment["id"]] = command | {"validity": "COUNTS", "ended_by": None}
+        command = commands[comment["id"]]
         if comment["author_type"] != "User" or user not in eligible:
             ignored["not_eligible"] += 1
-        elif identity not in votes:
+            command["validity"] = "NOT_ELIGIBLE"
+            continue
+        if identity not in votes:
             ignored["stale_or_unknown"] += 1
-        elif edited:
-            # Anybody with write access can edit it, so it never helps a finding: a rejection stays, an approval ends.
+            command["validity"] = "STALE_OR_UNKNOWN"
+            continue
+        if edited:
             ignored["edited"] += 1
-            if action == "reject" or votes[identity].get(user) == "reject":
-                votes[identity][user] = "reject"
-            else:
-                votes[identity].pop(user, None)
-        elif action == "revoke":
+        if edited and action != "reject":
+            command["validity"] = "EDITED"
+            if votes[identity].get(user) == "reject":
+                continue
+        elif action == "approve" and comment["id"] in outdated:
+            command["validity"] = "NEEDS_RENEWAL"
+        # One that counts no longer still ends the command before it, and nothing ends it in turn.
+        before = last.pop((user, identity), None)
+        if before is not None:
+            commands[before] |= {"validity": "ENDED", "ended_by": comment["id"]}
+        if command["validity"] == "COUNTS":
+            last[user, identity] = comment["id"]
+        # Anybody with write access can edit it, so it never helps a finding: a rejection stays, an approval ends.
+        if action == "revoke" or command["validity"] != "COUNTS":
             votes[identity].pop(user, None)
         else:
             votes[identity][user] = action
@@ -122,7 +150,7 @@ def decide(repository_id, pull_request, commits, base_policy, report, reviewers,
         result = "ALL_APPROVED"
     else:
         result = "REJECTED" if "REJECTED" in states else "PENDING"
-    return {
+    decided = {
         "schema_version": 1,
         "head_sha": head,
         "result": result,
@@ -130,3 +158,4 @@ def decide(repository_id, pull_request, commits, base_policy, report, reviewers,
         "findings": findings,
         "ignored": ignored,
     }
+    return decided, binding, list(commands.values())

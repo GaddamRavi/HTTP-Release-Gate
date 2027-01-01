@@ -1,0 +1,438 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate policy decisions v1",
+  "description": "The record that `tools/policy_approvals.py --record` keeps for one pull request: who decided what on which finding, when, and what it is worth. Each run adds entries and changes none.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "kind",
+    "authorizes_deployment",
+    "repository_id",
+    "pull_request",
+    "current",
+    "entries",
+    "limitations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "policy-decisions"
+    },
+    "authorizes_deployment": {
+      "const": false,
+      "description": "An accepted finding approves no release test and no deployment."
+    },
+    "repository_id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Numeric GitHub ID of the repository."
+    },
+    "pull_request": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "current": {
+      "type": "object",
+      "description": "The state at the last run. An approval that needs a fresh decision does not count.",
+      "required": [
+        "head_sha",
+        "result",
+        "findings"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "head_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "result": {
+          "enum": [
+            "NO_FINDINGS",
+            "PENDING",
+            "REJECTED",
+            "ALL_APPROVED"
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "finding",
+              "id",
+              "state",
+              "approved_by",
+              "rejected_by"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "finding": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "state": {
+                "enum": [
+                  "PENDING",
+                  "APPROVED",
+                  "REJECTED"
+                ]
+              },
+              "approved_by": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "uniqueItems": true,
+                "description": "Numeric GitHub user IDs."
+              },
+              "rejected_by": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "uniqueItems": true,
+                "description": "Numeric GitHub user IDs."
+              }
+            }
+          }
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "How this record began. Every record has one, as its first entry.",
+            "required": [
+              "entry",
+              "run",
+              "type",
+              "history"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "entry": {
+                "const": 1
+              },
+              "run": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "ID of the workflow run that began it."
+              },
+              "type": {
+                "const": "START"
+              },
+              "history": {
+                "enum": [
+                  "EMPTY",
+                  "MISSING"
+                ],
+                "description": "EMPTY: nothing on the pull request points to an earlier record. MISSING: an earlier result is there, or somebody deleted a comment of a reviewer or bot, so an earlier record should exist and was not found. GitHub does not show a comment that its own author deleted. Approvals from before need a fresh decision then."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The findings that decisions could name from here on. A new commit or policy makes the next one.",
+            "required": [
+              "entry",
+              "run",
+              "type",
+              "head_sha",
+              "base_policy_sha256",
+              "report_sha256",
+              "findings"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "entry": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Position of this entry, from 1."
+              },
+              "run": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "ID of the workflow run that saw it first."
+              },
+              "type": {
+                "const": "FINDINGS"
+              },
+              "head_sha": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              "base_policy_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "SHA-256 of `gate.yml` on the default branch."
+              },
+              "report_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "SHA-256 of the report of `review gate --format json-v1` on both policies."
+              },
+              "findings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "finding",
+                    "id",
+                    "base_position",
+                    "proposed_position",
+                    "check",
+                    "result",
+                    "base",
+                    "proposed"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "finding": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{32}$",
+                      "description": "Bound to the repository, the pull request, the head commit and both digests. A record in which it does not match them is refused."
+                    },
+                    "base_position": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "proposed_position": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "check": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The weakened rule, or null for a removed endpoint."
+                    },
+                    "result": {
+                      "type": "string",
+                      "pattern": "^[A-Z_]+$",
+                      "description": "As in `weakened` of the report, or REMOVED."
+                    },
+                    "base": {
+                      "description": "The value in the policy, or null when it has none."
+                    },
+                    "proposed": {
+                      "description": "The value in the policy, or null when it has none."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A reviewer's command as it was first seen. An edit that changes it makes a second entry with the same comment.",
+            "required": [
+              "entry",
+              "run",
+              "type",
+              "comment_id",
+              "action",
+              "finding_id",
+              "actor_id",
+              "created_at",
+              "edited_at",
+              "supplied"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "entry": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Position of this entry, from 1."
+              },
+              "run": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "ID of the workflow run that saw it first."
+              },
+              "type": {
+                "const": "COMMAND"
+              },
+              "comment_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "action": {
+                "enum": [
+                  "approve",
+                  "reject",
+                  "revoke"
+                ]
+              },
+              "finding_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "actor_id": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Numeric GitHub user ID of the author."
+              },
+              "created_at": {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+                "description": "GitHub's time of the comment."
+              },
+              "edited_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "GitHub's time of the last edit when this was seen. Not null: this may not be what the author wrote first."
+              },
+              "supplied": {
+                "type": "object",
+                "description": "The author's own text, which nothing checked.",
+                "required": [
+                  "verified",
+                  "reason",
+                  "omitted"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "verified": {
+                    "const": false
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200,
+                    "description": "The line `Reason: ...` below the command, or null."
+                  },
+                  "omitted": {
+                    "type": "boolean",
+                    "description": "A reason was there and is left out, since it was too long or not in the safe form."
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What the last command of this comment is worth from here on.",
+            "required": [
+              "entry",
+              "run",
+              "type",
+              "comment_id",
+              "ended_by",
+              "edited_at",
+              "validity"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "entry": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Position of this entry, from 1."
+              },
+              "run": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "ID of the workflow run that saw it first."
+              },
+              "type": {
+                "const": "VALIDITY"
+              },
+              "comment_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "ended_by": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The later comment that ended it, for ENDED."
+              },
+              "edited_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "GitHub's time of the last edit, or null for an untouched or deleted comment."
+              },
+              "validity": {
+                "enum": [
+                  "COUNTS",
+                  "ENDED",
+                  "INVALIDATED",
+                  "EDITED",
+                  "DELETED",
+                  "NOT_ELIGIBLE",
+                  "UNKNOWN_FINDING",
+                  "NEEDS_RENEWAL"
+                ],
+                "description": "COUNTS: the last command of this reviewer on a current finding. ENDED: a later one took its place. INVALIDATED: its finding belongs to another commit or policy. EDITED: an edited comment that counts no longer. DELETED: the comment is gone. NOT_ELIGIBLE: the author left the list of reviewers, the account is gone, or they wrote a commit. UNKNOWN_FINDING: no finding had this ID. NEEDS_RENEWAL: an approval from before a rejection or revocation was edited away or deleted, or from before a missing record."
+              }
+            }
+          }
+        ]
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "OBSERVED_BY_RUNS",
+          "REASONS_NOT_VERIFIED",
+          "NOT_TAMPER_PROOF",
+          "NO_DEPLOYMENT_DECISION"
+        ]
+      }
+    }
+  }
+}

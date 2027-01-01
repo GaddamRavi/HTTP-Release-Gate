@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -32,9 +33,10 @@ def commit(oid, author, committer=None):
     return {"commit": {"oid": oid, "author": {"user": user}, "committer": committer and {"user": committer}}}
 
 
-def comment(identity, author, body, edited=None, kind="User"):
+def comment(identity, author, body, edited=None, kind="User", created="2026-12-29T00:00:00Z"):
     who = author and {"__typename": kind, "databaseId": author}
-    return {"fullDatabaseId": str(identity), "lastEditedAt": edited, "body": body, "author": who}
+    times = {"createdAt": created, "lastEditedAt": edited}
+    return {"fullDatabaseId": str(identity), **times, "body": body, "author": who}
 
 
 class GitHub(BaseHTTPRequestHandler):
@@ -92,7 +94,8 @@ class PolicyApprovals(unittest.TestCase):
             "blob": {},
             "missing": 0,
             "moved": HEAD,
-            "pull": {"state": "OPEN", "baseRefName": "main", "headRefOid": HEAD, "author": {"databaseId": C}},
+            "pull": {"state": "OPEN", "baseRefName": "main", "headRefOid": HEAD, "author": {"databaseId": C}}
+            | {"deleted": {"pageInfo": {"hasNextPage": False}, "nodes": []}},
             "commits": [commit(OLD, C), commit("d" * 40, None), commit(HEAD, C)],
             "comments": [],
             "files": {
@@ -108,16 +111,17 @@ class PolicyApprovals(unittest.TestCase):
             "GITHUB_API_URL": f"http://127.0.0.1:{self.server.server_port}",
             "GITHUB_GRAPHQL_URL": f"http://127.0.0.1:{self.server.server_port}/graphql",
             "PULL_REQUEST": "42",
+            "GITHUB_RUN_ID": "4711",
         }
 
-    def run_tool(self):
+    def run_tool(self, *options):
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.dict(os.environ, self.env),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
-            code = P.main()
+            code = P.main([*map(str, options)])
         return code, out.getvalue(), err.getvalue()
 
     def findings(self):
@@ -151,6 +155,74 @@ class PolicyApprovals(unittest.TestCase):
         self.assertEqual(
             {asked[1:] for asked in self.state["asked"]} - {("example", "shop", None)}, {("example", "shop", 42)}
         )
+
+    def test_each_run_continues_the_record(self):
+        one, two = [identity for identity, _ in self.findings()[1]]
+        self.state["comments"] = [
+            comment(1, A, f"/policy approve {one}\nReason: T-1"),
+            comment(2, B, f"/policy reject {two}"),
+        ]
+        with tempfile.TemporaryDirectory() as work:
+            file = Path(work, "record.json")
+            code, text, _ = self.run_tool("--record", file)
+            self.assertEqual((code, text), (0, self.findings()[0]))
+            first = json.loads(file.read_bytes())
+            self.assertEqual([entry["run"] for entry in first["entries"]], [4711] * 6)
+            self.assertEqual((first["repository_id"], first["pull_request"]), (1001, 42))
+
+            self.state["comments"].pop()
+            self.env["GITHUB_RUN_ID"] = "4712"
+            code, text, _ = self.run_tool("--record", file)
+            self.assertEqual(code, 0)
+            self.assertIn("\nRecorded commands that were edited or deleted since: 1. The record has them.\n", text)
+            self.assertNotIn("fresh decision", text)  # Nobody had approved the finding.
+            made = json.loads(file.read_bytes())
+            self.assertEqual(made["entries"][:6], first["entries"])
+            self.assertEqual([(row["run"], row["validity"]) for row in made["entries"][6:]], [(4712, "DELETED")])
+
+            # Without a state there is no new record, and an old one that does not fit gives no state.
+            for change, saved in (({"status": 502}, made), ({}, made | {"pull_request": 43}), ({}, [])):
+                raw = json.dumps(saved).encode()
+                file.write_bytes(raw)
+                with self.subTest(change), mock.patch.dict(self.state, change):
+                    code, text, err = self.run_tool("--record", file)
+                    self.assertEqual((code, text, file.read_bytes()), (2, "", raw))
+                    self.assertRegex(err, r"\ANo state: .+\n\Z")
+
+    def test_a_missing_record_is_told_from_an_empty_history(self):
+        one = self.findings()[1][0][0]
+        self.state["comments"] = [comment(1, A, f"/policy approve {one}")]
+
+        def deleted(*authors, more=False):
+            nodes = [{"deletedCommentAuthor": who} for who in authors]
+            return {"pull": self.state["pull"] | {"deleted": {"pageInfo": {"hasNextPage": more}, "nodes": nodes}}}
+
+        bot, user = {"__typename": "Bot"}, {"__typename": "User"}
+        result = "### Policy decisions: pending\n"
+        for name, (body, kind, change, history) in {
+            "nothing before": ("text", "User", {}, "EMPTY"),
+            "a published result": (result, "Bot", {}, "MISSING"),
+            "a run without a state": (result.replace("pending", "not possible."), "Bot", {}, "EMPTY"),
+            "a person's comment with that title": (result, "User", {}, "EMPTY"),
+            "an outsider's comment is gone": ("text", "User", deleted(user | {"databaseId": C}), "EMPTY"),
+            "a reviewer's comment is gone": ("text", "User", deleted(user | {"databaseId": B}), "MISSING"),
+            "a bot's comment is gone": ("text", "User", deleted(bot), "MISSING"),
+            "a comment of a deleted account is gone": ("text", "User", deleted(None), "MISSING"),
+            "more than a page is gone": ("text", "User", deleted(more=True), "MISSING"),
+        }.items():
+            comments = [*self.state["comments"], comment(2, C, body, kind=kind)]
+            with (
+                self.subTest(name),
+                tempfile.TemporaryDirectory() as work,
+                mock.patch.dict(self.state, change | {"comments": comments}),
+            ):
+                file = Path(work, "record.json")
+                code, text, _ = self.run_tool("--record", file)
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(file.read_bytes())["entries"][0]["history"], history)
+                self.assertEqual("An earlier record should exist and was not found." in text, history == "MISSING")
+                # An approval from before a gap does not count: nobody can see what was removed.
+                self.assertEqual("| APPROVED |" in text, history == "EMPTY")
 
     def test_the_author_of_an_earlier_commit_does_not_count(self):
         self.state["commits"][0] = commit(OLD, C, {"databaseId": A})
@@ -214,8 +286,9 @@ class PolicyApprovals(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "the jobs run on Linux")
 class Workflow(unittest.TestCase):
-    def run_step(self, job, **commands):
-        """Run the last step of a job with stand-ins for the programs that it calls."""
+    def run_step(self, job, step, **commands):
+        """Run a step with stand-ins for the programs that it calls."""
+        step, = [row["run"] for row in WORKFLOW["jobs"][job]["steps"] if row.get("name") == step]
         with tempfile.TemporaryDirectory() as work:
             for name, script in commands.items():
                 Path(work, name).write_text(f"#!/bin/sh\n{script}\n")
@@ -227,11 +300,13 @@ class Workflow(unittest.TestCase):
                 "GITHUB_STEP_SUMMARY": f"{work}/summary",
                 "GITHUB_REPOSITORY": "example/shop",
                 "GITHUB_RUN_ID": "7",
+                "GITHUB_WORKFLOW_REF": "example/shop/.github/workflows/decide.yml@refs/heads/main",
+                "NAME": "policy-decisions-42",
                 "PULL_REQUEST": "42",
                 "TEXT": os.environ.get("TEXT", ""),
             }
             run = subprocess.run(
-                ["bash", "-e", "-c", WORKFLOW["jobs"][job]["steps"][-1]["run"]],
+                ["bash", "-e", "-c", step],
                 check=False,
                 env=env,
                 capture_output=True,
@@ -241,30 +316,85 @@ class Workflow(unittest.TestCase):
             return run.returncode, run.stdout, *[file.read_text() if file.exists() else "" for file in files]
 
     def test_the_text_goes_to_the_next_job_only_with_a_state(self):
+        decided = "-m tools.policy_approvals --record policy-decisions.json \n| a |\n"
+        recorded = "-m tools.decision_record policy-decisions.json \n| a |\n"
+        show = """for option; do printf '%s ' "${option##*/}"; done; printf '\\n| a |\\n'"""
         self.assertEqual(
-            self.run_step("decide", python3='echo "$@"; echo "| a |"'),
-            (
-                0,
-                "",
-                "text<<END_OF_DECISIONS\n-m tools.policy_approvals\n| a |\nEND_OF_DECISIONS\n",
-                "-m tools.policy_approvals\n| a |\n",
-            ),
+            self.run_step("decide", "Decide", python3=show),
+            (0, "", f"text<<END_OF_DECISIONS\n{decided}END_OF_DECISIONS\n", decided + recorded),
         )
-        self.assertEqual(self.run_step("decide", python3="echo part; exit 2"), (2, "", "", ""))
+        self.assertEqual(self.run_step("decide", "Decide", python3="echo part; exit 2"), (2, "", "", ""))
+
+    @unittest.skipUnless(shutil.which("jq"), "the filters need jq")
+    def test_only_a_record_of_this_workflow_is_continued(self):
+        def artifact(run, created, head=1001, expired=False):
+            owner = {"id": run, "repository_id": 1001, "head_repository_id": head}
+            return {"created_at": f"2026-12-{created}T00:00:00Z", "expired": expired, "workflow_run": owner}
+
+        listed = [
+            artifact(1, 20),
+            artifact(2, 22),
+            artifact(3, 23, head=2002),
+            artifact(4, 24),
+            artifact(5, 25),
+            artifact(6, 26, expired=True),
+        ]
+        ours = ".github/workflows/decide.yml"
+        runs = {
+            1: ("issue_comment", ours),
+            2: ("issue_comment", f"{ours}@refs/heads/main"),
+            3: ("issue_comment", ours),
+            4: ("workflow_dispatch", ours),
+            5: ("issue_comment", ".github/workflows/other.yml"),
+            6: ("issue_comment", ours),
+        }
+        # Stands in for `gh`: the last option is the filter of `gh api`, which jq applies here.
+        answers = "\n".join(
+            f"*/actions/runs/{run}) answer='{json.dumps(dict(zip(('event', 'path'), made)))}' ;;"
+            for run, made in runs.items()
+        )
+        gh = f"""case "$1 $2" in
+run*) echo "$@" >> "$RUNNER_TEMP/summary"; exit 0 ;;
+*/artifacts*) exit 9 ;; # Without --paginate the later pages are missing.
+esac
+for option; do last=$option; done
+case "$3 $2" in
+*"/actions/artifacts?name=policy-decisions-42&per_page=100"*) answer='{{}}' ;;
+{answers}
+esac
+printf '%s' "$answer" | jq -r "$last" """
+        for shown, run in ((listed, 2), (listed[:1], 1), (listed[2:], None), ([], None)):
+            with self.subTest(run=run):
+                script = gh.replace("{}", json.dumps({"artifacts": shown}))
+                code, _, _, downloaded = self.run_step("decide", "Get the last record", gh=script)
+                self.assertEqual(code, 0)
+                self.assertEqual(downloaded[:15].strip(), f"run download {run}" if run else "")
+                self.assertIn("--name policy-decisions-42 --dir " if run else "", downloaded)
+        self.assertNotEqual(self.run_step("decide", "Get the last record", gh="exit 1")[0], 0)
+
+    def test_the_record_that_was_written_is_kept(self):
+        steps = {step.get("name"): step for step in WORKFLOW["jobs"]["decide"]["steps"]}
+        kept, fetched = steps["Keep the record"]["with"], steps["Get the last record"]["env"]["NAME"]
+        self.assertEqual(kept["name"], fetched)
+        self.assertEqual(kept["path"], "${{ runner.temp }}/policy-decisions.json")
+        self.assertEqual(list(steps)[-3:], ["Get the last record", "Decide", "Keep the record"])
 
     def test_a_missing_state_is_published_too(self):
         show = 'printf "%s\\n" "$@"'
         with mock.patch.dict(os.environ, {"TEXT": "### $(touch x) `id`\n@file"}):
-            code, out, *_ = self.run_step("publish", gh=show)
+            code, out, *_ = self.run_step("publish", "Publish", gh=show)
         self.assertEqual(code, 0)
         self.assertIn("repos/example/shop/issues/42/comments\n-f\nbody=### $(touch x) `id`\n@file\n", out)
-        out = self.run_step("publish", gh=show)[1]
+        out = self.run_step("publish", "Publish", gh=show)[1]
         self.assertIn("body=### Policy decisions: not possible. No finding counts as approved.", out)
 
     def test_only_the_job_without_policies_can_write(self):
         jobs = WORKFLOW["jobs"]
         self.assertEqual(WORKFLOW["permissions"], {})
-        self.assertEqual(jobs["decide"]["permissions"], {"contents": "read", "pull-requests": "read"})
+        self.assertEqual(
+            jobs["decide"]["permissions"],
+            {"actions": "read", "contents": "read", "pull-requests": "read"},
+        )
         self.assertEqual(jobs["publish"]["permissions"], {"pull-requests": "write"})
         self.assertEqual(list(WORKFLOW[True]), ["issue_comment"])  # YAML 1.1 reads the key `on` as true.
         self.assertIn(" ".join(jobs["decide"]["if"].split()), " ".join(WORKFLOW["concurrency"]["group"].split()))

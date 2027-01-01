@@ -1,6 +1,6 @@
 # Proposal: decisions on single policy findings (#172)
 
-Status: all three steps are done: the list of weakened rules, the deciding function `tools/finding_decisions.py`, and the [example workflow](../../examples/github-policy-approvals.yml) with `tools/policy_approvals.py`. The [guide](../policy-review.md#decide-on-single-findings-in-a-pull-request) has the setup. Nothing here authorizes a deployment.
+Status: all three steps are done: the list of weakened rules, the deciding function `tools/finding_decisions.py`, and the [example workflow](../../examples/github-policy-approvals.yml) with `tools/policy_approvals.py`. The [guide](../policy-review.md#decide-on-single-findings-in-a-pull-request) has the setup. The stored history of #173 is the [record of the decisions](../policy-review.md#keep-a-record-of-the-decisions). Nothing here authorizes a deployment.
 
 ## Use case and scope
 
@@ -60,7 +60,7 @@ A reviewer writes a comment on the pull request. Its first line is the whole com
 /policy revoke 5f0c6f0f3a1f4b0e9f6f2f7f1f0b7c2d
 ```
 
-`/policy findings` asks for the list. The lines after the first are free text for people. They are not read, and no output repeats them.
+`/policy findings` asks for the list. The lines after the first are free text for people. No decision depends on them, and the comment with the result does not repeat them.
 
 A comment counts as a decision when all of this holds. The facts come from GitHub's API, never from the text:
 
@@ -81,7 +81,7 @@ The state of a finding follows from the **last** decision of each reviewer, in t
 
 The result lists every finding with its state, and is `ALL_APPROVED` only when each one is `APPROVED`. Otherwise it is `REJECTED` when one of them is, and `PENDING` when none is. A pull request without findings is `NO_FINDINGS`, not approved. `authorizes_deployment` is always `false`.
 
-**Nothing is stored.** Each run reads all comments and works out the state anew. An event that arrives twice, late or in another order changes nothing, and two runs that read the same comments come to the same result.
+**No decision comes from a store.** Each run reads all comments and works out the state anew. The record of #173 can only take an approval away. An event that arrives twice, late or in another order changes nothing, and two runs that read the same comments come to the same result.
 
 ## Trust boundary
 
@@ -114,7 +114,7 @@ The result lists every finding with its state, and is `ALL_APPROVED` only when e
 
 ### What it cannot see
 
-- **A deleted `reject` or `revoke`,** or one that an edit turned into other text. Somebody with write access can do that. It makes no new approval, but one that it had overruled counts again: the approval of another reviewer, or an earlier one of the same reviewer. Only the stored history of #173 can show it.
+- **A deleted `reject` or `revoke`,** or one that an edit turned into other text. Somebody with write access can do that. It makes no new approval, but one that it had overruled counts again: the approval of another reviewer, or an earlier one of the same reviewer. The [record](../policy-review.md#keep-a-record-of-the-decisions) of #173 notices it and asks for a fresh decision.
 - **A commit without an account.** GitHub links a commit to a user by its e-mail address. A reviewer who commits with an unknown address keeps their vote.
 - **Who sits at the keyboard.** A stolen account is a reviewer.
 - **Administrators.** They can change the list and the workflow. [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) for both files asks a named person first.

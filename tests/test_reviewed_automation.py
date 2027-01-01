@@ -10,10 +10,10 @@ from unittest.mock import Mock
 import yaml
 
 
-def workflow(name):
+def workflow(name, job=None):
     path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / (name + ".yml")
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
-    step = next(iter(config["jobs"].values()))["steps"][0]
+    step = (config["jobs"][job] if job else next(iter(config["jobs"].values())))["steps"][0]
 
     code = textwrap.dedent(step["run"]).splitlines()[1:-1]
     with tempfile.TemporaryDirectory() as directory:
@@ -23,6 +23,24 @@ def workflow(name):
 
 
 class AutomationTest(unittest.TestCase):
+    def test_daytime_merge_window(self):
+        ns = workflow("reviewed-merges", "daily-check")
+        dt = ns["dt"]
+        night = dt.datetime(2027, 1, 1, 22, tzinfo=dt.timezone(dt.timedelta(hours=5, minutes=30)))
+        day = night + dt.timedelta(hours=12)
+        for offset in (7, 97, 187, 719):
+            delta = dt.timedelta(minutes=offset)
+            self.assertEqual(ns["windows"](night + delta), (night, night))
+            self.assertEqual(ns["windows"](day + delta), (day, night))
+        allowance = ns["allowance"]
+        read = Mock(side_effect=[
+            {"total_count": 0, "workflow_runs": []},
+            [{"parents": [1, 2]}] * 15,
+        ])
+        allowance.__globals__["read"] = read
+        self.assertEqual(allowance("reviewed-merges.yml", 2, "day", "night"), 5)
+        self.assertIn("since=night", read.call_args.args[0])
+
     def test_volunteers(self):
         claim = workflow("issue-commands")["is_claim"]
         for body in (

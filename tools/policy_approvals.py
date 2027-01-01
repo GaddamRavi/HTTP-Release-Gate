@@ -3,9 +3,12 @@
 Run it from a trusted workflow of the default branch, as examples/github-policy-approvals.yml does, with
 GITHUB_REPOSITORY, GITHUB_TOKEN and PULL_REQUEST in the environment. It reads the pull request, both policies and
 the list of reviewers through GitHub's API, never from a checkout, and prints Markdown. The rules are in
-finding_decisions.py. Exit 0 means that the state was worked out, whatever it is; exit 2 that there is none.
+finding_decisions.py. With `--record FILE` and GITHUB_RUN_ID it also continues the record in that file, or starts one
+when there is no file: see decision_record.py. Exit 0 means that the state was worked out, whatever it is; exit 2 that
+there is none.
 """
 
+import argparse
 import json
 import os
 import subprocess
@@ -15,13 +18,17 @@ import urllib.request
 from pathlib import Path
 
 from http_release_gate.suite import read_yaml
+from tools import decision_record
 from tools.finding_decisions import MAX_COMMENTS, MAX_POLICY, decide, require
 
 POLICY, REVIEWERS = "gate.yml", ".github/policy-reviewers.yml"
+TITLE = "### Policy decisions: "
 PULL = """query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   databaseId defaultBranchRef { name target { oid } }
   pullRequest(number: $number) { state baseRefName headRefOid
-    author { ... on User { databaseId } ... on Bot { databaseId } } } } }"""
+    author { ... on User { databaseId } ... on Bot { databaseId } }
+    deleted: timelineItems(first: 100, itemTypes: COMMENT_DELETED_EVENT) { pageInfo { hasNextPage } nodes {
+      ... on CommentDeletedEvent { deletedCommentAuthor { __typename ... on User { databaseId } } } } } } } }"""
 FILE = """query($owner: String!, $name: String!, $file: String!) { repository(owner: $owner, name: $name) {
   object(expression: $file) { ... on Blob { byteSize isBinary isTruncated text } } } }"""
 PAGE = """query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -33,7 +40,8 @@ COMMITS = PAGE.replace("NODES", "commits(first: 100, after: $after)").replace(
 # The ID of a comment no longer fits the 32 bits of `databaseId`.
 COMMENTS = PAGE.replace("NODES", "comments(first: 100, after: $after)").replace(
     "FIELDS",
-    "fullDatabaseId lastEditedAt body author { __typename ... on User { databaseId } ... on Bot { databaseId } }",
+    "fullDatabaseId createdAt lastEditedAt body "
+    "author { __typename ... on User { databaseId } ... on Bot { databaseId } }",
 )
 
 
@@ -135,7 +143,7 @@ def reviewers(raw):
 
 
 def collect(number):
-    """The state of every finding of one pull request, from GitHub's API."""
+    """What `judge` needs to know about one pull request, from GitHub's API, and how a first record of it starts."""
     repository = ask(PULL, number=number)
     pull, default = repository["pullRequest"], repository["defaultBranchRef"]
     require(pull["state"] == "OPEN", "the pull request is not open")
@@ -144,37 +152,47 @@ def collect(number):
     base = content(tip, POLICY)
     commits = [node["commit"] for node in pages(COMMITS, number, head, 10000)]
     comments = pages(COMMENTS, number, head, MAX_COMMENTS)
-    return decide(
-        repository["databaseId"],
-        {"number": number, "head_sha": head, "author_id": account(pull["author"])},
-        [
+    facts = {
+        "repository_id": repository["databaseId"],
+        "pull_request": {"number": number, "head_sha": head, "author_id": account(pull["author"])},
+        "commits": [
             {"sha": commit["oid"]}
             | {f"{who}_id": account(commit[who] and commit[who]["user"]) for who in ("author", "committer")}
             for commit in commits
         ],
-        base,
-        review(base, merged(tip, head, base)),
-        reviewers(content(tip, REVIEWERS)),
-        [
+        "base_policy": base,
+        "report": review(base, merged(tip, head, base)),
+        "reviewers": reviewers(content(tip, REVIEWERS)),
+        "comments": [
             {
                 "id": int(comment["fullDatabaseId"]),
                 "author_id": account(comment["author"]),
                 "author_type": comment["author"] and comment["author"]["__typename"],
+                "created_at": comment["createdAt"],
                 "last_edited_at": comment["lastEditedAt"],
                 "body": comment["body"],
             }
             for comment in comments
         ],
+    }
+    # A result that an earlier run published, or a comment that could have been one or a decision and that somebody else
+    # deleted: GitHub has no event for a comment that its own author deletes.
+    texts = [row["body"] for row in facts["comments"] if row["author_type"] == "Bot"]
+    published = any(text.startswith(TITLE) and not text.startswith(f"{TITLE}not possible") for text in texts)
+    gone = [row["deletedCommentAuthor"] for row in pull["deleted"]["nodes"]]
+    removed = pull["deleted"]["pageInfo"]["hasNextPage"] or any(
+        who is None or who["__typename"] != "User" or account(who) in facts["reviewers"] for who in gone
     )
+    return facts, "MISSING" if published or removed else "EMPTY"
 
 
 def value(limit):
     return "-" if limit is None else ", ".join(map(str, limit)) if isinstance(limit, list) else str(limit)
 
 
-def markdown(result):
+def markdown(result, notes=()):
     """IDs, positions, names of rules, limits, states and user IDs. No route, name of an endpoint or comment."""
-    lines = [f"### Policy decisions: {result['result'].replace('_', ' ').lower()}", ""]
+    lines = [f"{TITLE}{result['result'].replace('_', ' ').lower()}", ""]
     lines += [f"For commit {result['head_sha']}.", ""]
     if result["findings"]:
         lines.append("| Finding | Endpoint | Rule | Base | Proposed | State | Approved by | Rejected by |")
@@ -191,20 +209,33 @@ def markdown(result):
     ignored = [f"{count} {reason.replace('_', ' ')}" for reason, count in result["ignored"].items() if count]
     if ignored:
         lines += [f"Ignored commands: {', '.join(ignored)}.", ""]
+    for note in notes:
+        lines += [note, ""]
     return "\n".join([*lines, "This approves no deployment."])
 
 
-def main():
+def main(argv):
+    parser = argparse.ArgumentParser(prog="policy_approvals", allow_abbrev=False)
+    parser.add_argument("--record", type=Path, help="The record of this pull request, made if there is none")
+    args = parser.parse_args(argv)
+    notes = ()
     try:
-        result = collect(int(os.environ["PULL_REQUEST"]))
+        facts, start = collect(int(os.environ["PULL_REQUEST"]))
+        if args.record is None:
+            result = decide(**facts)
+        else:
+            saved = decision_record.load(args.record) if args.record.exists() else None
+            result, made = decision_record.record(int(os.environ["GITHUB_RUN_ID"]), saved, start, **facts)
+            args.record.write_bytes(decision_record.dump(made))
+            notes = decision_record.notes(made)
     except (ValueError, KeyError, TypeError, OSError, RecursionError, subprocess.SubprocessError) as problem:
         # Only our own messages: another one can quote a policy or an answer of the API.
         reason = str(problem) if type(problem) is ValueError else type(problem).__name__
         print(f"No state: {reason}", file=sys.stderr)
         return 2
-    print(markdown(result))
+    print(markdown(result, notes))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

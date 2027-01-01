@@ -1,6 +1,7 @@
 name: Decide on policy findings
 # Reviewers approve or reject single weakened rules of gate.yml with comments on a pull request. The result is a comment
 # too. Nothing here is a required check or approves a deployment. Nothing of the pull request is checked out or run.
+# Who decided what and when is kept in the artifact policy-decisions-NUMBER, which each run continues.
 on:
   issue_comment: # Takes this file from the default branch, for pull requests from forks too.
     types: [created, edited, deleted]
@@ -19,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read # To find the last record.
       contents: read
       pull-requests: read
     outputs:
@@ -28,13 +30,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ppsudipta/HTTP-Release-Gate
-          ref: v1.2.0 # The first one with tools/policy_approvals.py.
+          ref: v1.2.0 # The first one with tools/decision_record.py.
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
       - name: Install the same release
         run: python3 -m pip install --no-input .
+      - name: Get the last record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: policy-decisions-${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          # Any workflow can give an artifact this name, one that a pull request adds too. Only the runs of this file on
+          # a comment count: GitHub takes it from the default branch then.
+          file=${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}
+          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq '
+            .artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)
+            | "\(.created_at) \(.workflow_run.id)"' | sort -r | cut -d ' ' -f 2)
+          for run in $runs; do
+            made=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.event) \(.path | split("@")[0])"')
+            if [ "$made" = "issue_comment ${file%%@*}" ]; then
+              gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir "$RUNNER_TEMP"
+              break
+            fi
+          done
       - name: Decide
         id: decide
         env:
@@ -42,9 +63,18 @@ jobs:
           PULL_REQUEST: ${{ github.event.issue.number }}
         run: |
           set -eu
-          python3 -m tools.policy_approvals > "$RUNNER_TEMP/decisions.md" # Exit 2: no state.
+          record="$RUNNER_TEMP/policy-decisions.json"
+          python3 -m tools.policy_approvals --record "$record" > "$RUNNER_TEMP/decisions.md" # Exit 2: no state.
           cat "$RUNNER_TEMP/decisions.md" >> "$GITHUB_STEP_SUMMARY"
+          python3 -m tools.decision_record "$record" >> "$GITHUB_STEP_SUMMARY"
           { echo 'text<<END_OF_DECISIONS'; cat "$RUNNER_TEMP/decisions.md"; echo END_OF_DECISIONS; } >> "$GITHUB_OUTPUT"
+      - name: Keep the record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: policy-decisions-${{ github.event.issue.number }}
+          path: ${{ runner.temp }}/policy-decisions.json
+          if-no-files-found: error
+          overwrite: true # A second attempt of this run.
   publish:
     needs: decide
     if: ${{ !cancelled() && needs.decide.result != 'skipped' }}

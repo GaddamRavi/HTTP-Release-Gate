@@ -1,0 +1,271 @@
+{
+ "schema_version": 1,
+ "kind": "policy-decisions",
+ "authorizes_deployment": false,
+ "repository_id": 1001,
+ "pull_request": 42,
+ "current": {
+  "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "result": "PENDING",
+  "findings": [
+   {
+    "finding": 1,
+    "id": "b584c1ec19dff0320c0efcd83acee97a",
+    "state": "PENDING",
+    "approved_by": [],
+    "rejected_by": []
+   },
+   {
+    "finding": 2,
+    "id": "a79f9d2f954eef95de6b4a583a487f45",
+    "state": "PENDING",
+    "approved_by": [],
+    "rejected_by": []
+   }
+  ]
+ },
+ "entries": [
+  {
+   "entry": 1,
+   "run": 7,
+   "type": "START",
+   "history": "EMPTY"
+  },
+  {
+   "entry": 2,
+   "run": 7,
+   "type": "FINDINGS",
+   "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "base_policy_sha256": "7f02c0287eccfa4baeed756c5bbb43ccfa987fd17a820738d98a20d3ae5c5d5d",
+   "report_sha256": "9a8c750fed665042698e862489466a77d468c53de1705eba837bacd9a918533e",
+   "findings": [
+    {
+     "finding": 1,
+     "id": "11e55d863cc7fa61b059c3c26072afdc",
+     "base_position": 1,
+     "proposed_position": 1,
+     "check": "error-budget",
+     "result": "LOOSER",
+     "base": 1,
+     "proposed": 5
+    },
+    {
+     "finding": 2,
+     "id": "7575f1dc8d22439d4dc9d70a13491b08",
+     "base_position": 1,
+     "proposed_position": 1,
+     "check": "max-p99-ms",
+     "result": "REMOVED",
+     "base": 400,
+     "proposed": null
+    }
+   ]
+  },
+  {
+   "entry": 3,
+   "run": 7,
+   "type": "COMMAND",
+   "comment_id": 101,
+   "action": "approve",
+   "finding_id": "11e55d863cc7fa61b059c3c26072afdc",
+   "actor_id": 11,
+   "created_at": "2026-12-30T10:00:00Z",
+   "edited_at": null,
+   "supplied": {
+    "verified": false,
+    "reason": "TICKET-12, traffic doubled",
+    "omitted": false
+   }
+  },
+  {
+   "entry": 4,
+   "run": 7,
+   "type": "COMMAND",
+   "comment_id": 102,
+   "action": "reject",
+   "finding_id": "7575f1dc8d22439d4dc9d70a13491b08",
+   "actor_id": 12,
+   "created_at": "2026-12-30T10:01:00Z",
+   "edited_at": null,
+   "supplied": {
+    "verified": false,
+    "reason": "no limit at all",
+    "omitted": false
+   }
+  },
+  {
+   "entry": 5,
+   "run": 7,
+   "type": "VALIDITY",
+   "comment_id": 101,
+   "ended_by": null,
+   "edited_at": null,
+   "validity": "COUNTS"
+  },
+  {
+   "entry": 6,
+   "run": 7,
+   "type": "VALIDITY",
+   "comment_id": 102,
+   "ended_by": null,
+   "edited_at": null,
+   "validity": "COUNTS"
+  },
+  {
+   "entry": 7,
+   "run": 8,
+   "type": "COMMAND",
+   "comment_id": 103,
+   "action": "revoke",
+   "finding_id": "7575f1dc8d22439d4dc9d70a13491b08",
+   "actor_id": 12,
+   "created_at": "2026-12-30T10:02:00Z",
+   "edited_at": null,
+   "supplied": {
+    "verified": false,
+    "reason": null,
+    "omitted": false
+   }
+  },
+  {
+   "entry": 8,
+   "run": 8,
+   "type": "VALIDITY",
+   "comment_id": 102,
+   "ended_by": 103,
+   "edited_at": null,
+   "validity": "ENDED"
+  },
+  {
+   "entry": 9,
+   "run": 8,
+   "type": "VALIDITY",
+   "comment_id": 103,
+   "ended_by": null,
+   "edited_at": null,
+   "validity": "COUNTS"
+  },
+  {
+   "entry": 10,
+   "run": 9,
+   "type": "FINDINGS",
+   "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+   "base_policy_sha256": "7f02c0287eccfa4baeed756c5bbb43ccfa987fd17a820738d98a20d3ae5c5d5d",
+   "report_sha256": "9a8c750fed665042698e862489466a77d468c53de1705eba837bacd9a918533e",
+   "findings": [
+    {
+     "finding": 1,
+     "id": "b584c1ec19dff0320c0efcd83acee97a",
+     "base_position": 1,
+     "proposed_position": 1,
+     "check": "error-budget",
+     "result": "LOOSER",
+     "base": 1,
+     "proposed": 5
+    },
+    {
+     "finding": 2,
+     "id": "a79f9d2f954eef95de6b4a583a487f45",
+     "base_position": 1,
+     "proposed_position": 1,
+     "check": "max-p99-ms",
+     "result": "REMOVED",
+     "base": 400,
+     "proposed": null
+    }
+   ]
+  },
+  {
+   "entry": 11,
+   "run": 9,
+   "type": "COMMAND",
+   "comment_id": 104,
+   "action": "approve",
+   "finding_id": "b584c1ec19dff0320c0efcd83acee97a",
+   "actor_id": 11,
+   "created_at": "2026-12-30T10:03:00Z",
+   "edited_at": null,
+   "supplied": {
+    "verified": false,
+    "reason": null,
+    "omitted": false
+   }
+  },
+  {
+   "entry": 12,
+   "run": 9,
+   "type": "VALIDITY",
+   "comment_id": 101,
+   "ended_by": null,
+   "edited_at": null,
+   "validity": "INVALIDATED"
+  },
+  {
+   "entry": 13,
+   "run": 9,
+   "type": "VALIDITY",
+   "comment_id": 103,
+   "ended_by": null,
+   "edited_at": null,
+   "validity": "INVALIDATED"
+  },
+  {
+   "entry": 14,
+   "run": 9,
+   "type": "VALIDITY",
+   "comment_id": 104,
+   "ended_by": null,
+   "edited_at": null,
+   "validity": "COUNTS"
+  },
+  {
+   "entry": 15,
+   "run": 10,
+   "type": "COMMAND",
+   "comment_id": 105,
+   "action": "reject",
+   "finding_id": "b584c1ec19dff0320c0efcd83acee97a",
+   "actor_id": 12,
+   "created_at": "2026-12-30T10:04:00Z",
+   "edited_at": null,
+   "supplied": {
+    "verified": false,
+    "reason": null,
+    "omitted": false
+   }
+  },
+  {
+   "entry": 16,
+   "run": 10,
+   "type": "VALIDITY",
+   "comment_id": 105,
+   "ended_by": null,
+   "edited_at": null,
+   "validity": "COUNTS"
+  },
+  {
+   "entry": 17,
+   "run": 11,
+   "type": "VALIDITY",
+   "comment_id": 104,
+   "ended_by": null,
+   "edited_at": null,
+   "validity": "NEEDS_RENEWAL"
+  },
+  {
+   "entry": 18,
+   "run": 11,
+   "type": "VALIDITY",
+   "comment_id": 105,
+   "ended_by": null,
+   "edited_at": null,
+   "validity": "DELETED"
+  }
+ ],
+ "limitations": [
+  "OBSERVED_BY_RUNS",
+  "REASONS_NOT_VERIFIED",
+  "NOT_TAMPER_PROOF",
+  "NO_DEPLOYMENT_DECISION"
+ ]
+}

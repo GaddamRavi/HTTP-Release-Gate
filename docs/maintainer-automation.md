@@ -41,8 +41,8 @@ The **Contributor help** workflow answers the seven commands in CONTRIBUTING.md 
 
 ## Automatic merges
 
-At 22:07 IST daily, a separate scheduled workflow checks open PRs oldest first.
-It merges up to 20 eligible PRs sequentially per run. The workflow snapshots
+At 10:07 and 22:07 IST each day, a separate scheduled workflow checks open PRs oldest first.
+Both cycles share a limit of 20 merges per day starting at 22:00 IST. The workflow snapshots
 candidate heads before merging, then checks live reviews, CI and merge status
 for each PR. It skips changed heads and paths touched earlier in the batch,
 including renames. It stops if main advances unexpectedly.
@@ -65,4 +65,4 @@ No issues are created by this job. The maintainer digest remains read-only.
 
 ## Retry schedule
 
-Digest and merge jobs start at 22:07 IST with fallback checks at 23:37 and 01:07 IST. The cycle starts at 22:00 IST and spans midnight. Each workflow skips completed work independently. Missing or failed runs can recover. Merge retries conservatively count earlier merge commits on main against the daily limit. GitHub scheduling delays can push completion past 02:00 IST.
+The merge workflow runs at 10:07 and 22:07 IST. The daytime recovery checks run at 11:37 and 13:07 IST. The evening recovery checks run at 23:37 and 01:07 IST. Each cycle skips recovery after a successful merge job, even if no PR qualified. The digest keeps its evening schedule. The daytime cycle and retries conservatively count earlier merge commits on main since 22:00 IST against the daily limit. GitHub may delay scheduled runs.

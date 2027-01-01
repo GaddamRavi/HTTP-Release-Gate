@@ -1,7 +1,10 @@
 name: Merge eligible pull requests
 on:
   schedule:
-    # Three daily opportunities at 22:07, 23:37 and 01:07 IST.
+    # Start at 10:07 and 22:07 IST. Retry each cycle after 90 and 180 minutes.
+    - cron: '37 4 * * *'
+    - cron: '7 6 * * *'
+    - cron: '37 7 * * *'
     - cron: '37 16 * * *'
     - cron: '7 18 * * *'
     - cron: '37 19 * * *'
@@ -200,7 +203,14 @@ jobs:
               return json.loads(subprocess.check_output(
                   ["gh", "api", "repos/ppsudipta/HTTP-Release-Gate/" + path], timeout=25))
 
-          def allowance(workflow, current, since):
+          def windows(now):
+              night = now.replace(hour=22, minute=0, second=0, microsecond=0)
+              if now < night:
+                  night -= dt.timedelta(days=1)
+              day = night + dt.timedelta(hours=12)
+              return (day if now >= day else night), night
+
+          def allowance(workflow, current, since, budget_since):
               runs = read(f"actions/workflows/{workflow}/runs?branch=main&created=%3E%3D{since}&per_page=100")
               if runs["total_count"] != len(runs["workflow_runs"]):
                   raise RuntimeError("Incomplete run history")
@@ -222,8 +232,8 @@ jobs:
                       required = {"merge"} if workflow == "reviewed-merges.yml" else {"report", "queue"}
                       if required <= done:
                           return 0
-              if prior and workflow == "reviewed-merges.yml":
-                  commits = read(f"commits?sha=main&since={since}&per_page=100")
+              if (prior or since != budget_since) and workflow == "reviewed-merges.yml":
+                  commits = read(f"commits?sha=main&since={budget_since}&per_page=100")
                   if len(commits) == 100:
                       raise RuntimeError("Cannot verify remaining merge budget")
                   return max(0, 20 - sum(len(c["parents"]) > 1 for c in commits))
@@ -232,11 +242,10 @@ jobs:
           if __name__ == "__main__":
               ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
               now = dt.datetime.now(ist)
-              start = now.replace(hour=22, minute=0, second=0, microsecond=0)
-              if now < start:
-                  start -= dt.timedelta(days=1)
-              since = start.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-              limit = allowance(os.environ["WORKFLOW"], int(os.environ["GITHUB_RUN_ID"]), since)
+              start, budget = windows(now)
+              def utc(value):
+                  return value.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              limit = allowance(os.environ["WORKFLOW"], int(os.environ["GITHUB_RUN_ID"]), utc(start), utc(budget))
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                   print(f"limit={limit}", file=output)
               print("Work permitted" if limit else "Skipping duplicate or exhausted batch")

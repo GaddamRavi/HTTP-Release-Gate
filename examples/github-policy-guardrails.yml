@@ -1,0 +1,41 @@
+name: Hold gate.yml to the guardrails
+# Checks the gate.yml that a merge would leave against guardrails.yml of the default branch. No traffic, no secrets, no
+# approval of a deployment.
+on:
+  pull_request_target: # Takes this file from the default branch, so a pull request cannot change its own check.
+    branches: [main] # The default branch.
+permissions:
+  contents: read
+jobs:
+  policy-guardrails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The default branch, with the guardrails. Never check out or run the pull request in this workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # The merge needs the common ancestor.
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install a fixed release
+        run: python3 -m pip install --no-input http-release-gate==1.2.0 # The first one with `review guardrails`.
+      - name: Check the policy
+        env:
+          PROPOSED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          status=0
+          # Git merges the two commits in its object store. Of the result only the text of gate.yml is read.
+          git fetch --quiet --no-tags origin "$PROPOSED" &&
+            merged=$(git merge-tree --write-tree HEAD "$PROPOSED") &&
+            git show "$merged:gate.yml" > "$RUNNER_TEMP/gate.yml" || status=2
+          if [ "$status" -eq 0 ]; then
+            http-release-gate review guardrails guardrails.yml "$RUNNER_TEMP/gate.yml" --markdown > "$RUNNER_TEMP/summary.md" || status=$?
+          fi
+          if [ ! -s "$RUNNER_TEMP/summary.md" ]; then
+            echo "### Policy guardrails: not possible. The merge has a conflict, or a file is missing or invalid." > "$RUNNER_TEMP/summary.md"
+          fi
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status" # 1 is a violation, 2 anything that could not be compared.

@@ -43,6 +43,7 @@ Omit `--evidence` for synthetic examples alone. With `--json`, the optional `obs
 | `review mutations` weakens [one limit at a time](#find-limits-that-your-runs-do-not-test) | A recorded run notices each | At least one goes unnoticed | Invalid input, or a run that cannot be read |
 | `review coverage` compares a native policy with [an inventory](#compare-a-policy-with-an-inventory) | Every requirement is configured | At least one is not | Invalid input |
 | `review environments` compares the native policies of [several environments](#compare-the-policies-of-several-environments) | No open difference | At least one that is not documented | Invalid input |
+| `review guardrails` holds a native policy to [trusted minimum requirements](#hold-a-policy-to-trusted-guardrails) | Every requirement is met | At least one is not | Invalid input, or a requirement that cannot be compared |
 | `evaluate` applies one policy to saved evidence | PASS | BLOCK | Invalid input or report error |
 | `audit` [records a saved review](#keep-a-record-of-a-review) and its files | The record was made | Never | Invalid input, or a report of other files |
 
@@ -461,6 +462,104 @@ differences:
 
 This is a comparison of files. It does not decide on a promotion: keep the gate that runs against each environment.
 
+## Hold a policy to trusted guardrails
+
+A review compares a policy with the one before it. It says nothing when both are too loose. `review guardrails` holds a native policy to minimum requirements that somebody else keeps, whatever the policy was before:
+
+```yaml
+version: 1
+endpoints:
+  - route: /checkout
+    max-error-pct: 1
+    max-p95-ms: 250
+    max-p99-ms: 400
+    expect-status: 200
+  - route: /search?q=shoes
+    require-key: items
+    expect-type: array
+    min-items: 1
+```
+
+This policy tightens p95. It also lets five times as many requests fail and drops the p99 limit:
+
+```yaml
+port: 8001
+endpoints:
+  - name: search
+    route: /search?q=shoes
+    max-p95-ms: 300
+    require-key: items
+    expect-type: array
+    min-items: 1
+  - name: checkout
+    route: /checkout
+    max-error-pct: 5
+    max-p95-ms: 200
+  - name: health
+    route: /health
+```
+
+```sh
+d=examples/policy-review/guardrails
+http-release-gate review guardrails $d/guardrails.yml $d/gate.yml
+```
+
+```text
+VIOLATION | 9 checks at 2 endpoints: 7 ok, 1 missing, 1 looser, 0 different, 0 not comparable
+
+guardrail 1, endpoint 2 of the policy
+  check          result   required  configured
+  endpoint       ok       present   present
+  expect-status  ok       200       200
+  error-budget   looser   1%        5%
+  max-p95-ms     ok       250       200
+  max-p99-ms     missing  400       absent
+  -> error-budget: Allow at most 1% of failures, with `max-error-pct` or `min-pct`.
+  -> max-p99-ms: Set `max-p99-ms` to at most 400.
+
+guardrail 2, endpoint 1 of the policy
+  check        result  required   configured
+  endpoint     ok      present    present
+  require-key  ok      not shown  not shown
+  expect-type  ok      not shown  not shown
+  min-items    ok      1          1
+
+Endpoints of the policy without a guardrail: 1. Nothing was checked there.
+```
+
+### The guardrail file
+
+`version: 1` and 1 to 20 `endpoints`, each with a `route` and any of these settings, written as in `gate.yml`. A setting that is left out requires nothing.
+
+| Setting | The policy meets it with |
+| --- | --- |
+| `max-error-pct` or `min-pct` | the same share of failures or a lower one, in either form |
+| `max-p95-ms`, `max-p99-ms` | the same limit or a lower one, each for itself |
+| `expect-status` | the same statuses or some of them |
+| `require-key` | the same key |
+| `expect-type` | the same type, or `integer` for `number` |
+| `min-items`, `max-items` | the same bound or a tighter one |
+| `expect-json` | the same value of the same type: `1` is not `1.0` |
+| `expect-content-type`, `require-header` | the same one, in capitals or not |
+
+- **Identity:** an endpoint is its exact `route`, with the query. Names and order do not matter. A route that changed is a missing endpoint, and one that a file has twice is invalid.
+- **Defaults** count as what a live check applies: a policy without `expect-status` accepts only 200, and one without `max-error-pct` and `min-pct` lets 5% of the requests fail.
+- **Not comparable** is another `require-key`, with everything that is required of its value. So is a required `expect-type` where the policy has only `min-items`, `max-items` or `expect-json`, and a required `Content-Type` header where it has only `expect-content-type`: they may ask for the same, and the report does not guess.
+- **Not covered:** `samples`, `timeout-ms`, `port` and `readiness`. A guardrail file with them is invalid. `review gate` shows a change of `samples`; make sure in the job that runs the gate that it checks the intended port. Endpoints without a guardrail are only counted.
+- **Privacy:** limits and statuses are printed. Routes, keys, types, headers and JSON values are not, so a report names an endpoint by its position in each file.
+
+**Exit codes:** 0 when every requirement is met, 1 when one is not, 2 when one cannot be compared or a file is invalid, also beside a violation. `--markdown` prints a summary for a job page with the checks that are not met, and `--format json-v1` a report with a [JSON Schema](policy-guardrails-v1.schema.json). Exit 0 is about the policy alone. It is no measurement and approves no deployment.
+
+### Where the guardrails come from
+
+A guardrail file from the pull request is worth nothing: whoever loosens `gate.yml` can loosen both in one commit. The same goes for the workflow, which a run on `pull_request` takes from the pull request.
+
+[This example workflow](../examples/github-policy-guardrails.yml) takes itself and `guardrails.yml` from the default branch, and a fixed release of this tool. It checks the policy that the merge would leave, so a pull request that is behind is not blamed for a limit that was tightened since. It runs nothing of the pull request, which it only fetches, and has read access to the repository only. A pull request that changes `guardrails.yml` is held to the version on the default branch.
+
+- Have changes of `guardrails.yml` and `.github/workflows` approved with [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners). A loosened guardrail counts as soon as it is merged.
+- The check is about the default branch at that moment. As a required check, use it with branches that have to be up to date before a merge.
+- It needs the proposed v1.2.0 release, the first one with `review guardrails`: wait for it, or use a trusted source build.
+
 ## Show the result on a CI job page
 
 `--markdown` prints the same result as a summary for a job page, in place of `--json`:
@@ -536,9 +635,7 @@ The [proposal](proposals/finding-approvals-172.md) has the trust boundary and ea
 
 ## Planned policy intelligence features (not implemented)
 
-Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future work includes [trusted guardrails](https://github.com/ppsudipta/HTTP-Release-Gate/issues/158).
-
-Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161) and [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
+Current review compares supported policies with a bounded search and, optionally, recorded k6 runs. Future [exception tracking](https://github.com/ppsudipta/HTTP-Release-Gate/issues/161) for guardrails and [authenticated evidence](https://github.com/ppsudipta/HTTP-Release-Gate/issues/163) will be separate bounded capabilities. None automates release approval. See the [roadmap](../ROADMAP.md#planned-feature-backlog) or contribute a [sanitized reproducible example or screenshot](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166).
 
 ## Read the result in another tool
 

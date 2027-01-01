@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate policy guardrails v1",
+  "description": "Output of `http-release-gate review guardrails --format json-v1`: whether a native policy meets the minimum requirements of a trusted file. Every field is always present. Nothing was measured.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "review",
+    "authorizes_deployment",
+    "totals",
+    "endpoints",
+    "without_guardrail"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "review": {
+      "enum": [
+        "COMPLIANT",
+        "VIOLATION",
+        "NOT_COMPARABLE"
+      ],
+      "description": "COMPLIANT: every requirement is met (exit 0). NOT_COMPARABLE: at least one cannot be compared, whatever the others say (exit 2). VIOLATION: at least one is not met (exit 1)."
+    },
+    "authorizes_deployment": {
+      "const": false,
+      "description": "A comparison of files is no measurement. This report never authorizes a deployment."
+    },
+    "totals": {
+      "type": "object",
+      "required": [
+        "checks",
+        "ok",
+        "missing",
+        "looser",
+        "different",
+        "not_comparable"
+      ],
+      "properties": {
+        "checks": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "All checks of the report: the sum of the next five."
+        },
+        "ok": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "looser": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "different": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_comparable": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "endpoints": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/endpoint"
+      },
+      "description": "One for each endpoint of the guardrail file, in its order."
+    },
+    "without_guardrail": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20,
+      "description": "How many endpoints of the policy the guardrail file does not name. Nothing is said about them."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "endpoint": {
+      "type": "object",
+      "required": [
+        "guardrail",
+        "policy",
+        "checks"
+      ],
+      "properties": {
+        "guardrail": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "Its position in the guardrail file. The route is never given."
+        },
+        "policy": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 20,
+          "description": "The position of the endpoint with the same route in the policy, or null when there is none."
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/check"
+          },
+          "description": "First `endpoint`, then each check that the guardrail writes down. With the endpoint missing there is only the first."
+        }
+      },
+      "additionalProperties": false
+    },
+    "check": {
+      "type": "object",
+      "required": [
+        "check",
+        "result",
+        "required",
+        "configured",
+        "present",
+        "advice"
+      ],
+      "properties": {
+        "check": {
+          "enum": [
+            "endpoint",
+            "expect-status",
+            "error-budget",
+            "max-p95-ms",
+            "max-p99-ms",
+            "expect-content-type",
+            "require-header",
+            "require-key",
+            "expect-type",
+            "min-items",
+            "max-items",
+            "expect-json"
+          ],
+          "description": "The name of a setting, `error-budget` for `min-pct` or `max-error-pct`, or `endpoint`."
+        },
+        "result": {
+          "enum": [
+            "OK",
+            "MISSING",
+            "LOOSER",
+            "DIFFERENT",
+            "NOT_COMPARABLE"
+          ],
+          "description": "OK: as strict as required, or stricter. MISSING: the policy has no such check. LOOSER: its limit accepts more. DIFFERENT: it asks for something else. NOT_COMPARABLE: another `require-key`, or another check that may ask for the same."
+        },
+        "required": {
+          "$ref": "#/$defs/value"
+        },
+        "configured": {
+          "$ref": "#/$defs/value"
+        },
+        "present": {
+          "type": "boolean",
+          "description": "Whether a live check with this policy applies such a check, by a setting or by default."
+        },
+        "advice": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What to change in the policy, in words. Null for OK."
+        }
+      },
+      "additionalProperties": false
+    },
+    "value": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          }
+        }
+      ],
+      "description": "The limit, with `error-budget` as the percentage of requests that may fail, or the list of statuses. Null for any other check, whose value is never given, and where there is none."
+    }
+  }
+}

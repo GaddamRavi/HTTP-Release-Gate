@@ -1063,6 +1063,30 @@ def compare_environments(p, args):
     return int(result["review"] == "OPEN_DIFFERENCES")
 
 
+def hold_to_guardrails(p, args):
+    """A trusted file of minimum requirements and a native policy. Nothing is measured, so no option for evidence applies."""
+    from http_release_gate.guardrails import compare, markdown_guardrails, show_guardrails
+
+    try:
+        require(len(args.policies) == 2 and not args.group and not args.json)
+        require({args.count, args.evidence, args.manifest, args.check} == {None})
+        result = compare(*args.policies)
+    except ImportError:
+        p.error("guardrails mode needs the HTTP Release Gate package with YAML support")
+    except INVALID:
+        p.error(
+            "invalid guardrail file or policy; nothing was compared. Supply the trusted guardrails first and then the "
+            "policy, each with every route once (see docs/policy-review.md)"
+        )
+    if args.format:
+        print(json.dumps(result, allow_nan=False, indent=2))
+    elif args.markdown:
+        print(markdown_guardrails(result))
+    else:
+        show_guardrails(result)
+    return {"COMPLIANT": 0, "VIOLATION": 1, "NOT_COMPARABLE": 2}[result["review"]]
+
+
 def replay_history(p, args):
     """The two modes that read a history of recorded runs. Unlike in the others, exit 2 can come with a report."""
     from http_release_gate.history import markdown_history, replay, show_history
@@ -1091,7 +1115,7 @@ def replay_history(p, args):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="http-release-gate review", description=__doc__, allow_abbrev=False)
-    p.add_argument("mode", choices=["demo", "k6", "gate", "history", "mutations", "coverage", "environments"])
+    p.add_argument("mode", choices=["demo", "k6", "gate", "history", "mutations", "coverage", "environments", "guardrails"])
     p.add_argument("policies", nargs="*", type=Path, help="Files, or NAME=FILE for each of the environments")
     p.add_argument("--count", type=int, help="Expected k6 HTTP sample count (1..10000)")
     p.add_argument("--evidence", type=Path, help="k6 granular JSON output, one complete run (history: a folder)")
@@ -1112,6 +1136,8 @@ def main(argv=None):
         p.error("--attestation, --trusted-root and the options for the producer belong to the mode k6")
     if args.mode == "coverage":
         return inventory_coverage(p, args)
+    if args.mode == "guardrails":
+        return hold_to_guardrails(p, args)
     if args.mode in ("history", "mutations"):
         return replay_history(p, args)
     entry = {"base": 1, "proposed": 1}

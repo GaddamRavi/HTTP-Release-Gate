@@ -1,6 +1,6 @@
 # Proposal: trusted native policy guardrails (#158)
 
-Status: design discussion only. No command, dependency, runtime behavior or deployment authority is introduced by this proposal.
+Status: the native check described here is `review guardrails` ([how to use it](../policy-review.md#hold-a-policy-to-trusted-guardrails)). It has no optional harness and no deployment authority.
 
 ## Use case and trust boundary
 

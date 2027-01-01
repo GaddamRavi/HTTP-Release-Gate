@@ -1,0 +1,11 @@
+version: 1
+endpoints:
+  - route: /checkout
+    max-error-pct: 1
+    max-p95-ms: 250
+    max-p99-ms: 400
+    expect-status: 200
+  - route: /search?q=shoes
+    require-key: items
+    expect-type: array
+    min-items: 1
